@@ -143,8 +143,8 @@ void main() {
       {'X-CoCo-Control-Version': '7\r\nAuthorization: override'},
     ]) {
       await expectLater(
-        api.safeAction(deviceId: 'device-1', action: 'tap',
-            preconditions: headers),
+        api.safeAction(
+            deviceId: 'device-1', action: 'tap', preconditions: headers),
         throwsArgumentError,
       );
     }
@@ -167,7 +167,8 @@ void main() {
     expect(request.followRedirects, isFalse);
     expect(
       request.headers.keys.where(
-        (name) => name.toLowerCase().startsWith('x-coco-control-') ||
+        (name) =>
+            name.toLowerCase().startsWith('x-coco-control-') ||
             name.toLowerCase().startsWith('if-'),
       ),
       isEmpty,
@@ -186,8 +187,8 @@ void main() {
     expect(result.statusCode, 204);
     expect(result.hasBody, isFalse);
 
-    respond = (_) async =>
-        http.Response('{"error":"controller unavailable"}', 503);
+    respond =
+        (_) async => http.Response('{"error":"controller unavailable"}', 503);
     await expectLater(
       api.emergencyStop('device-1'),
       throwsA(isA<CoCoApiException>()
@@ -232,8 +233,8 @@ void main() {
 
   test('emergencyStop retains server-declared failure in a 200 response',
       () async {
-    respond = (_) async =>
-        http.Response('{"ok":false,"error":"not stopped"}', 200);
+    respond =
+        (_) async => http.Response('{"ok":false,"error":"not stopped"}', 200);
     final result = await createApi().emergencyStop('device-1');
     expect(result.statusCode, 200);
     expect(result.body, {'ok': false, 'error': 'not stopped'});
@@ -280,12 +281,12 @@ void main() {
   });
 
   test('redirects fail without replaying authenticated requests', () async {
-    respond = (_) async => http.Response('', 302,
-        headers: {'location': '/unexpected'});
+    respond = (_) async =>
+        http.Response('', 302, headers: {'location': '/unexpected'});
     await expectLater(
       createApi().listDevices(),
-      throwsA(isA<CoCoApiException>()
-          .having((e) => e.statusCode, 'status', 302)),
+      throwsA(
+          isA<CoCoApiException>().having((e) => e.statusCode, 'status', 302)),
     );
     expect(requests, hasLength(1));
     expect(requests.single.followRedirects, isFalse);
@@ -296,7 +297,8 @@ void main() {
     final socket = _FakeSocket();
     final api = createApi(socketConnector: (_) => socket);
     await api.connectAppSocket();
-    respond = (_) async => http.Response('{"token":"test-only-new-token"}', 200);
+    respond =
+        (_) async => http.Response('{"token":"test-only-new-token"}', 200);
     var displays = 0;
     await api.rotateCredentials(onToken: (token) {
       displays++;
@@ -308,14 +310,15 @@ void main() {
     expect(requests.single.method, 'POST');
     expect(socket.sink.closed, isTrue);
     await expectLater(api.listDevices(), throwsStateError);
-    await expectLater(api.rotateCredentials(onToken: (_) => displays++),
-        throwsStateError);
+    await expectLater(
+        api.rotateCredentials(onToken: (_) => displays++), throwsStateError);
     expect(displays, 1);
     expect(requests, hasLength(1));
   });
 
   test('rotation callback failure cannot replay the one-time token', () async {
-    respond = (_) async => http.Response('{"token":"test-only-new-token"}', 200);
+    respond =
+        (_) async => http.Response('{"token":"test-only-new-token"}', 200);
     final api = createApi();
     await expectLater(
       api.rotateCredentials(onToken: (_) => throw StateError('Display failed')),
@@ -353,8 +356,8 @@ void main() {
     final api = createApi();
     var displays = 0;
     final rotating = api.rotateCredentials(onToken: (_) => displays++);
-    await expectLater(api.rotateCredentials(onToken: (_) => displays++),
-        throwsStateError);
+    await expectLater(
+        api.rotateCredentials(onToken: (_) => displays++), throwsStateError);
     await expectLater(api.revokeCredentials(), throwsStateError);
     response.complete(http.Response('{"token":"test-only-new-token"}', 200));
     await rotating;
@@ -417,16 +420,16 @@ void main() {
     respond = (_) => Completer<http.Response>().future;
     await expectLater(
       createApi(timeout: const Duration(milliseconds: 10)).listDevices(),
-      throwsA(isA<CoCoApiException>().having(
-          (e) => e.message, 'message', contains('timed out'))),
+      throwsA(isA<CoCoApiException>()
+          .having((e) => e.message, 'message', contains('timed out'))),
     );
     expect(requests, hasLength(1));
   });
 
   test('configuration errors do not include the supplied secret', () {
     expect(
-      () => CoCoApi(baseUrl: Uri.https('server.invalid', ''),
-          token: '$_testToken\n'),
+      () => CoCoApi(
+          baseUrl: Uri.https('server.invalid', ''), token: '$_testToken\n'),
       throwsA(isA<ArgumentError>().having(
           (e) => e.toString(), 'redacted error', isNot(contains(_testToken)))),
     );
@@ -511,8 +514,9 @@ void main() {
     final secondSocket = _FakeSocket();
     var connections = 0;
     final errors = <CoCoApiException>[];
-    final api = createApi(socketConnector: (_) =>
-        connections++ == 0 ? firstSocket : secondSocket);
+    final api = createApi(
+        socketConnector: (_) =>
+            connections++ == 0 ? firstSocket : secondSocket);
     await api.connectAppSocket(onError: errors.add);
     firstSocket.incoming.addError(StateError(_testToken));
     await Future<void>.delayed(Duration.zero);
@@ -530,8 +534,9 @@ void main() {
     final secondSocket = _FakeSocket();
     var connections = 0;
     var done = 0;
-    final api = createApi(socketConnector: (_) =>
-        connections++ == 0 ? firstSocket : secondSocket);
+    final api = createApi(
+        socketConnector: (_) =>
+            connections++ == 0 ? firstSocket : secondSocket);
     await api.connectAppSocket(onDone: () => done++);
     await firstSocket.incoming.close();
     expect(done, 1);
@@ -543,8 +548,8 @@ void main() {
     final connected = Completer<void>();
     final socket = _FakeSocket(ready: connected.future);
     final api = createApi(socketConnector: (_) => socket);
-    final assertion = expectLater(
-        api.connectAppSocket(), throwsA(isA<CoCoApiException>()));
+    final assertion =
+        expectLater(api.connectAppSocket(), throwsA(isA<CoCoApiException>()));
     await api.close();
     connected.complete();
     await assertion;

@@ -11,6 +11,8 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.1.0
+  crypto: ^3.0.3
+  path_provider: ^2.1.1
   qr_flutter: ^4.1.0
   web_socket_channel: ^2.4.0
 

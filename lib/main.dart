@@ -3,30 +3,52 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'approvals_screen.dart';
 import 'devices_screen.dart';
+import 'history_store.dart';
 import 'pairing_screen.dart';
 
 void main() => runApp(const CoCoApp());
 
 class CoCoApp extends StatelessWidget {
-  const CoCoApp({super.key, this.useMock = true, this.api});
+  const CoCoApp({
+    super.key,
+    this.useMock = true,
+    this.api,
+    this.historyStore,
+    this.historyRole = 'user',
+  });
 
   final bool useMock;
   final CoCoApi? api;
+  final ChatHistoryStore? historyStore;
+  final String historyRole;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'CoCo App',
-      home: MainNavigationScreen(useMock: useMock, api: api),
+      home: MainNavigationScreen(
+        useMock: useMock,
+        api: api,
+        historyStore: historyStore,
+        historyRole: historyRole,
+      ),
     );
   }
 }
 
 class MainNavigationScreen extends StatefulWidget {
-  const MainNavigationScreen({super.key, this.useMock = true, this.api});
+  const MainNavigationScreen({
+    super.key,
+    this.useMock = true,
+    this.api,
+    this.historyStore,
+    this.historyRole = 'user',
+  });
 
   final bool useMock;
   final CoCoApi? api;
+  final ChatHistoryStore? historyStore;
+  final String historyRole;
 
   @override
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
@@ -63,7 +85,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          ChatScreen(useMock: widget.useMock, api: widget.api),
+          ChatScreen(
+            useMock: widget.useMock,
+            api: widget.api,
+            historyStore: widget.historyStore,
+            historyRole: widget.historyRole,
+          ),
           if (_visitedTabs.contains(1))
             DevicesScreen(api: widget.api)
           else
@@ -124,10 +151,20 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 }
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.useMock = true, this.api});
+  const ChatScreen({
+    super.key,
+    this.useMock = true,
+    this.api,
+    this.historyStore,
+    this.historyRole = 'user',
+  });
 
   final bool useMock;
   final CoCoApi? api;
+  final ChatHistoryStore? historyStore;
+
+  /// The runtime chat role used to keep histories isolated on this device.
+  final String historyRole;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -136,24 +173,108 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _controller = TextEditingController();
   final _messages = <String>[];
+  late ChatHistoryStore? _historyStore;
+  late Future<void> _historyReady;
+  int _historyLoadGeneration = 0;
   bool _sending = false;
   int _requestNumber = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _historyStore = _storeFor(widget);
+    _historyReady = _loadHistory();
+  }
+
+  ChatHistoryStore? _storeFor(ChatScreen screen) {
+    if (screen.historyStore != null) return screen.historyStore;
+    final api = screen.api;
+    if (api == null) return null;
+    return ChatHistoryStore(backendUrl: api.baseUrl, role: screen.historyRole);
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldUrl = oldWidget.api?.baseUrl;
+    final newUrl = widget.api?.baseUrl;
+    if (oldWidget.historyStore != widget.historyStore ||
+        oldUrl != newUrl ||
+        oldWidget.historyRole != widget.historyRole) {
+      _historyStore = _storeFor(widget);
+      _messages.clear();
+      _controller.clear();
+      _sending = false;
+      _historyReady = _loadHistory();
+    }
+  }
+
+  Future<void> _loadHistory() async {
+    final generation = ++_historyLoadGeneration;
+    final store = _historyStore;
+    if (store == null) return;
+    try {
+      final history = await store.load();
+      if (!mounted || generation != _historyLoadGeneration) return;
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(history.map(_formatHistoryMessage));
+      });
+    } catch (_) {
+      // Chat remains available if local storage is unavailable.
+    }
+  }
+
+  String _formatHistoryMessage(ChatHistoryMessage message) =>
+      '${message.role == 'user' ? 'You' : 'CoCo'}: ${message.content}';
+
+  void _appendMessage(String message) {
+    setState(() {
+      _messages.add(message);
+      if (_messages.length > ChatHistoryStore.maxMessages) {
+        _messages.removeRange(
+            0, _messages.length - ChatHistoryStore.maxMessages);
+      }
+    });
+  }
+
+  Future<void> _saveMessage(
+    ChatHistoryStore? store,
+    String role,
+    String content,
+  ) async {
+    if (store == null) return;
+    try {
+      await store.addMessage(role: role, content: content);
+    } catch (_) {
+      // A local persistence failure must not interrupt a chat request.
+    }
+  }
 
   Future<void> _send() async {
     final message = _controller.text.trim();
     if (message.isEmpty || _sending) return;
 
-    setState(() {
-      _messages.add('You: $message');
-      _sending = true;
-    });
+    final generation = _historyLoadGeneration;
+    final store = _historyStore;
+    final api = widget.api;
+    final useMock = widget.useMock;
+    bool isCurrent() => mounted && generation == _historyLoadGeneration;
+
+    setState(() => _sending = true);
+    await _historyReady;
+    if (!isCurrent()) return;
+
+    _appendMessage('You: $message');
     _controller.clear();
+    await _saveMessage(store, 'user', message);
+    if (!isCurrent()) return;
     try {
       final String reply;
-      if (widget.useMock) {
+      if (useMock) {
         reply = 'This is a mock reply.';
       } else {
-        final api = widget.api;
         if (api == null) {
           throw StateError(
               'Real chat requires a runtime-configured API client.');
@@ -166,13 +287,16 @@ class _ChatScreenState extends State<ChatScreen> {
         final text = response['message'] ?? response['reply'];
         reply = text is String ? text : 'Request submitted.';
       }
-      if (mounted) setState(() => _messages.add('CoCo: $reply'));
+      if (isCurrent()) _appendMessage('CoCo: $reply');
+      // A response still belongs to its original history after switching
+      // identities or leaving the screen.
+      await _saveMessage(store, 'assistant', reply);
     } catch (_) {
-      if (mounted) {
-        setState(() => _messages.add('CoCo: Unable to send the message.'));
-      }
+      const failureMessage = 'Unable to send the message.';
+      if (isCurrent()) _appendMessage('CoCo: $failureMessage');
+      await _saveMessage(store, 'assistant', failureMessage);
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (isCurrent()) setState(() => _sending = false);
     }
   }
 

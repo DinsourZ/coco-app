@@ -131,8 +131,7 @@ class _PairingScreenState extends State<PairingScreen>
             const SizedBox(height: 24),
             if (widget.api == null)
               const Text('Connect to your server to request a pairing ticket.'),
-            if (_loading)
-              const Center(child: CircularProgressIndicator()),
+            if (_loading) const Center(child: CircularProgressIndicator()),
             if (_error != null) Text(_error!),
             if (_expired)
               const Text(

@@ -5,6 +5,9 @@
 - `lib/devices_screen.dart`: Server-reported device state, guarded quick actions, and an independent Emergency STOP bar.
 - `lib/approvals_screen.dart` shows pending tool requests, their risk labels, and server results for approval decisions.
 - `lib/api.dart`: Runtime-configured HTTP and app WebSocket client.
+- `lib/history_store.dart`: A local, role- and backend-isolated chat transcript,
+  capped at 200 messages in one JSON file under the application documents
+  directory.
 - `test/`: Transport, chat, navigation, and device safety regression tests.
 - `README.md`: This file and the build instructions below.
 
@@ -33,6 +36,15 @@ each message. It displays an immediate `message`/`reply` when supplied by the
 server, otherwise acknowledges submission. Tool approvals are reviewed in the
 Approvals tab. The pending count loads at startup in real mode and refreshes
 when opening the tab, using its refresh button, or submitting a decision.
+When a runtime API client is configured, Chat saves sent and received messages
+locally and loads the matching backend URL and chat-role history on startup.
+Pass `historyRole` to `CoCoApp` or `ChatScreen` when the runtime role differs
+from `user`. Each backend URL and role retains its most recent 200 messages,
+dropping the oldest first. All identities share `coco_chat_history.json` in the
+app documents directory, with hashed identity keys and no saved credentials.
+Changing the backend or role reloads the matching transcript; replies still in
+flight are saved only to their original identity. No chat history is fetched
+from or sent to the server.
 
 ## Client contract
 

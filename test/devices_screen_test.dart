@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:coco_app/api.dart';
+import 'package:coco_app/history_store.dart';
 import 'package:coco_app/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,9 +45,11 @@ void main() {
 
     expect(requests, hasLength(2));
     expect(requests.last.url.path, '/api/devices/device-1/motion/stop');
-    expect(requests.last.headers.keys.any(
-      (name) => name.toLowerCase().startsWith('x-coco-control-'),
-    ), isFalse);
+    expect(
+        requests.last.headers.keys.any(
+          (name) => name.toLowerCase().startsWith('x-coco-control-'),
+        ),
+        isFalse);
     expect(
       find.textContaining('HTTP 202: {"result":"stop queued"}'),
       findsOneWidget,
@@ -187,9 +190,11 @@ void main() {
     expect(stop.method, 'POST');
     expect(stop.url.path, '/api/devices/device-1/motion/stop');
     expect(stop.body, isEmpty);
-    expect(stop.headers.keys.any((name) =>
-        name.toLowerCase().startsWith('x-coco-control-') ||
-        name.toLowerCase().startsWith('if-')), isFalse);
+    expect(
+        stop.headers.keys.any((name) =>
+            name.toLowerCase().startsWith('x-coco-control-') ||
+            name.toLowerCase().startsWith('if-')),
+        isFalse);
     expect(find.textContaining('HTTP 202: {"result":"stop queued"}'),
         findsOneWidget);
 
@@ -298,9 +303,8 @@ void main() {
   ]) {
     testWidgets('STOP displays the actual HTTP ${response.statusCode} result',
         (tester) async {
-      final api = _apiFor((request) async => request.method == 'GET'
-          ? _guardedDeviceResponse()
-          : response);
+      final api = _apiFor((request) async =>
+          request.method == 'GET' ? _guardedDeviceResponse() : response);
       await _openDevices(tester, api);
       await tester.tap(find.text('STOP'));
       await tester.pumpAndSettle();
@@ -344,7 +348,10 @@ void main() {
       loads++;
       return _guardedDeviceResponse();
     });
-    await tester.pumpWidget(CoCoApp(api: api));
+    await tester.pumpWidget(CoCoApp(
+      api: api,
+      historyStore: _NavigationHistoryStore(api.baseUrl),
+    ));
     await tester.enterText(find.byType(TextField), 'Hello');
     await tester.tap(find.text('Send'));
     await tester.pumpAndSettle();
@@ -391,8 +398,8 @@ void main() {
     await tester.pumpWidget(const CoCoApp());
     await tester.tap(find.byKey(const ValueKey('devices-tab')));
     await tester.pumpAndSettle();
-    expect(find.text('Connect to your server to load devices.'),
-        findsOneWidget);
+    expect(
+        find.text('Connect to your server to load devices.'), findsOneWidget);
     expect(_stopButton(tester).onPressed, isNull);
     expect(find.textContaining('HTTP '), findsNothing);
     expect(find.text('Online'), findsNothing);
@@ -401,9 +408,8 @@ void main() {
   testWidgets('list errors can be retried and an empty list has no STOP target',
       (tester) async {
     var loads = 0;
-    final api = _apiFor((_) async => ++loads == 1
-        ? http.Response('', 503)
-        : http.Response('[]', 200));
+    final api = _apiFor((_) async =>
+        ++loads == 1 ? http.Response('', 503) : http.Response('[]', 200));
     await _openDevices(tester, api);
     expect(find.textContaining('HTTP 503'), findsOneWidget);
     expect(_stopButton(tester).onPressed, isNull);
@@ -414,6 +420,22 @@ void main() {
     expect(find.text('No devices reported by the server.'), findsOneWidget);
     expect(_stopButton(tester).onPressed, isNull);
   });
+}
+
+// Navigation tests exercise widget state without depending on platform disk IO.
+class _NavigationHistoryStore extends ChatHistoryStore {
+  _NavigationHistoryStore(Uri backendUrl)
+      : super(backendUrl: backendUrl, role: 'user');
+
+  @override
+  Future<List<ChatHistoryMessage>> load() async => [];
+
+  @override
+  Future<void> addMessage({
+    required String role,
+    required String content,
+    DateTime? createdAt,
+  }) async {}
 }
 
 CoCoApi _apiFor(Future<http.Response> Function(http.Request) respond) {

@@ -259,9 +259,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final deviceId = _selectedDeviceId;
     if (api == null || deviceId == null || _stopping) return;
     final target = _findDevice(deviceId);
-    final targetLabel = target == null
-        ? deviceId
-        : '${_deviceName(target)} ($deviceId)';
+    final targetLabel =
+        target == null ? deviceId : '${_deviceName(target)} ($deviceId)';
     setState(() {
       _stopping = true;
       _stopMessage = null;
@@ -278,9 +277,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     } catch (error) {
       if (!_isCurrentApi(api)) return;
       final response = error is CoCoApiException ? error.response : null;
-      final message = response == null
-          ? error.toString()
-          : _formatResponse(response);
+      final message =
+          response == null ? error.toString() : _formatResponse(response);
       setState(() {
         _stopMessage = '$targetLabel · $message';
         _stopMessageIsError = true;
@@ -447,7 +445,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
               child: Text(
                 _actionMessages[id]!,
                 style: TextStyle(
-                  color: _actionErrors.contains(id) ? Colors.red.shade900 : null,
+                  color:
+                      _actionErrors.contains(id) ? Colors.red.shade900 : null,
                 ),
               ),
             ),

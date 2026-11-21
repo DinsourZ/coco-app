@@ -113,6 +113,10 @@ class CoCoApi {
   static const appAuthFirstFrame = 'app.auth';
 
   final Uri _baseUrl;
+
+  /// The configured server URI, without exposing the client's bearer token.
+  Uri get baseUrl => _baseUrl;
+
   String? _token;
   final http.Client _client;
   final bool _ownsClient;
@@ -155,7 +159,10 @@ class CoCoApi {
         requestId.trim().isEmpty) {
       throw ArgumentError('message and request_id must be nonempty strings.');
     }
-    return _object(await _request('POST', ['api', 'chat'], body: {
+    return _object(await _request('POST', [
+      'api',
+      'chat'
+    ], body: {
       'message': message,
       'request_id': requestId,
     }));
@@ -163,7 +170,11 @@ class CoCoApi {
 
   Future<void> cancelChat(String requestId) async {
     await _request('POST', [
-      'api', 'chat', 'requests', _segment(requestId), 'cancel',
+      'api',
+      'chat',
+      'requests',
+      _segment(requestId),
+      'cancel',
     ]);
   }
 
@@ -259,9 +270,17 @@ class CoCoApi {
             entry.value.contains(RegExp(r'[\r\n]')))) {
       throw ArgumentError('Nonempty X-CoCo-Control-* headers are required.');
     }
-    return _object(await _request('POST', [
-      'api', 'devices', _segment(deviceId), 'actions', _segment(action),
-    ], body: body, headers: preconditions));
+    return _object(await _request(
+        'POST',
+        [
+          'api',
+          'devices',
+          _segment(deviceId),
+          'actions',
+          _segment(action),
+        ],
+        body: body,
+        headers: preconditions));
   }
 
   /// POST /api/devices/{deviceId}/motion/stop without control preconditions.
@@ -323,10 +342,15 @@ class CoCoApi {
     }
     _credentialsChanging = true;
     try {
-      return await _request('POST', [
-        ...Uri.parse(_credentialsPath).pathSegments.where((p) => p.isNotEmpty),
-        operation,
-      ], onSuccess: () => _token = null);
+      return await _request(
+          'POST',
+          [
+            ...Uri.parse(_credentialsPath)
+                .pathSegments
+                .where((p) => p.isNotEmpty),
+            operation,
+          ],
+          onSuccess: () => _token = null);
     } finally {
       _credentialsChanging = false;
       // A successful change invalidates the old token even if JSON is malformed.
@@ -379,7 +403,8 @@ class CoCoApi {
             }
             event = CoCoAppMessage(type, Map.unmodifiable(payload));
           } catch (_) {
-            onError?.call(const CoCoApiException('Invalid app socket message.'));
+            onError
+                ?.call(const CoCoApiException('Invalid app socket message.'));
             return;
           }
           switch (event.type.split('.').first) {
@@ -400,7 +425,8 @@ class CoCoApi {
           _socket = null;
           _socketSubscription = null;
           unawaited(_closeSocket(socket));
-          onError?.call(const CoCoApiException('App socket connection failed.'));
+          onError
+              ?.call(const CoCoApiException('App socket connection failed.'));
         },
         onDone: () {
           if (!identical(_socket, socket)) return;
@@ -455,7 +481,8 @@ class CoCoApi {
       final response = await (() async {
         final streamed = await _client.send(request);
         return http.Response.fromStream(streamed);
-      })().timeout(timeout);
+      })()
+          .timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw CoCoApiException(
           'CoCo request failed.',
@@ -521,7 +548,8 @@ class CoCoApi {
     final subscription = _socketSubscription;
     _socket = null;
     _socketSubscription = null;
-    final closing = socket == null ? Future<void>.value() : _closeSocket(socket);
+    final closing =
+        socket == null ? Future<void>.value() : _closeSocket(socket);
     if (subscription != null) {
       try {
         await subscription.cancel().timeout(timeout);
