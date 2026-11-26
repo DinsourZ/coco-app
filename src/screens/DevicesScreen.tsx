@@ -17,6 +17,7 @@ import {
   type DevicePkiCertificateSummary,
   type InteractionPresetId,
   type IssuedDeviceCredential,
+  type SentinelRuleNotice,
   type UnifiedTimelineItem,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
@@ -60,23 +61,32 @@ export function DevicesScreen() {
   const [pkiCerts, setPkiCerts] = useState<DevicePkiCertificateSummary[]>([]);
   const [timelineItems, setTimelineItems] = useState<UnifiedTimelineItem[]>([]);
   const [timelineUnread, setTimelineUnread] = useState(0);
+  const [sentinelNotices, setSentinelNotices] = useState<SentinelRuleNotice[]>([]);
+  const [syncedReceiptKeys, setSyncedReceiptKeys] = useState<Set<string>>(new Set());
+
+  const makeRuleKey = (ev: SentinelRuleNotice) =>
+    JSON.stringify([ev.device_id, ev.event_id, ev.occurrence_count, ev.status]);
 
   const loadGovernance = useCallback(async () => {
     if (!client) return;
     if (mode === 'live' && !authStore.hasToken('console')) return;
     setGovLoading(true);
     try {
-      const [tl, pki, ota] = await Promise.all([
+      const [tl, pki, ota, notices, receipts] = await Promise.all([
         client.deviceTimeline({ deviceId: selectedDeviceId, limit: 25 }).catch(() => null),
         client.devicePkiCertificates(selectedDeviceId ?? undefined).catch(() => null),
         selectedDeviceId
           ? client.deviceOtaReadiness(selectedDeviceId, 'stable').catch(() => null)
           : Promise.resolve(null),
+        client.sentinelNotifications().catch(() => null),
+        client.sentinelNoticeReceipts().catch(() => null),
       ]);
       setTimelineItems(tl?.items ?? []);
       setTimelineUnread(tl?.unacknowledged_count ?? 0);
       setPkiCerts(pki?.certificates ?? []);
       setOtaReadiness(ota);
+      setSentinelNotices(notices?.events ?? []);
+      setSyncedReceiptKeys(new Set(receipts?.keys ?? []));
     } finally {
       setGovLoading(false);
     }
@@ -95,6 +105,21 @@ export function DevicesScreen() {
       await loadGovernance();
     } catch (err) {
       setActionError(operatorErrorMessage(err, 'Failed to acknowledge timeline item.'));
+    }
+  };
+
+  const handleSyncNoticeReceipts = async () => {
+    if (!client) return;
+    try {
+      const nextKeys = [
+        ...syncedReceiptKeys,
+        ...sentinelNotices.map((ev) => makeRuleKey(ev)),
+      ];
+      const saved = await client.saveSentinelNoticeReceipts(nextKeys);
+      setSyncedReceiptKeys(new Set(saved.keys));
+      setActionNotice(`Synced ${saved.keys.length} Sentinel notice receipt(s) on server.`);
+    } catch (err) {
+      setActionError(operatorErrorMessage(err, 'Failed to sync Sentinel notice receipts.'));
     }
   };
 
@@ -482,6 +507,26 @@ export function DevicesScreen() {
               ? ` (latest ${pkiCerts[0].status.toUpperCase()} serial=${pkiCerts[0].serial_hex.slice(0, 12)})`
               : ''}
           </Text>
+
+          <View style={styles.rowBetween}>
+            <Text style={styles.deviceId}>
+              Sentinel Rule Notices ({sentinelNotices.length} · Synced Read: {syncedReceiptKeys.size})
+            </Text>
+            {sentinelNotices.length > 0 ? (
+              <Pressable style={styles.refreshBtn} onPress={() => void handleSyncNoticeReceipts()}>
+                <Text style={styles.refreshBtnText}>Sync Read</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {sentinelNotices.slice(0, 5).map((ev) => {
+            const rKey = makeRuleKey(ev);
+            return (
+              <Text key={rKey} style={styles.metaText}>
+                [{syncedReceiptKeys.has(rKey) ? 'READ' : 'UNREAD'}] {ev.device_id} · {ev.rule_id}:{' '}
+                {ev.summary}
+              </Text>
+            );
+          })}
 
           <Text style={styles.deviceId}>
             Unified Timeline (Unread: {timelineUnread} · Ack never clears faults)

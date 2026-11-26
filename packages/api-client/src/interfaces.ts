@@ -23,18 +23,26 @@ import type {
   LanguageSettings,
   MotionAction,
   MotionCommandResponse,
+  OperatorIdentityInfo,
   OwnedApproval,
   OwnedApprovals,
   RevokedDeviceCredential,
   SavedTranscript,
+  SentinelNoticeFeed,
+  ServerNoticeReceipts,
   TimelineSource,
   UnifiedTimelineResponse,
+  VoiceDraftSessionInfo,
   VoiceDraftTranscription,
+  VoicePartialDraftChunk,
   VoiceRuntimeStatus,
   VoiceSpeechWavResult,
   WorkflowContinueRequest,
   WorkflowLaunchRequest,
+  WorkflowQueryPage,
+  WorkflowQueryRequest,
   WorkflowRecentList,
+  WorkflowRuntimeStatus,
   WorkflowSnapshot,
 } from '@coco/protocol';
 
@@ -191,6 +199,43 @@ export interface CoCoClient {
     deviceId?: string,
     signal?: AbortSignal,
   ): Promise<DevicePkiCertificateList>;
+
+  // Verified operator identity & credential validity window
+  operatorIdentity(signal?: AbortSignal): Promise<OperatorIdentityInfo>;
+
+  // Workflow resource limits & signed-cursor history search
+  workflowRuntime(signal?: AbortSignal): Promise<WorkflowRuntimeStatus>;
+  queryWorkflows(
+    req?: WorkflowQueryRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkflowQueryPage>;
+
+  // Progressive partial ASR draft sessions
+  openVoiceDraftSession(signal?: AbortSignal): Promise<VoiceDraftSessionInfo>;
+  pushVoiceDraftChunk(
+    sessionId: string,
+    pcm16Chunk: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<VoicePartialDraftChunk>;
+  finalizeVoiceDraftSession(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<VoiceDraftTranscription>;
+  cancelVoiceDraftSession(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; session_id: string; cancelled: boolean }>;
+
+  // Sentinel rule notice feed & owner-scoped server read receipts
+  sentinelNotifications(signal?: AbortSignal): Promise<SentinelNoticeFeed>;
+  sentinelNoticeReceipts(signal?: AbortSignal): Promise<ServerNoticeReceipts>;
+  saveSentinelNoticeReceipts(
+    keys: string[],
+    signal?: AbortSignal,
+  ): Promise<ServerNoticeReceipts>;
+  clearSentinelNoticeReceipts(
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; owner: string; persistence: string; cleared: true }>;
 }
 
 /**

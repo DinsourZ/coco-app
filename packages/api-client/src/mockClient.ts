@@ -26,19 +26,27 @@ import {
   type LanguageSettings,
   type MotionAction,
   type MotionCommandResponse,
+  type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
   type RevokedDeviceCredential,
   type SavedTranscript,
+  type SentinelNoticeFeed,
+  type ServerNoticeReceipts,
   type TimelineSource,
   type UnifiedTimelineItem,
   type UnifiedTimelineResponse,
+  type VoiceDraftSessionInfo,
   type VoiceDraftTranscription,
+  type VoicePartialDraftChunk,
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
   type WorkflowLaunchRequest,
+  type WorkflowQueryPage,
+  type WorkflowQueryRequest,
   type WorkflowRecentList,
+  type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
 } from '@coco/protocol';
 import { ApiError } from './errors';
@@ -66,6 +74,8 @@ export class MockCoCoClient implements CoCoClient {
   private workflows: Map<string, WorkflowSnapshot>;
   private workflowSeq = 1;
   private ackedTimelineIds = new Set<string>();
+  private syncedNoticeReceiptKeys: string[] = [];
+  private draftSessions = new Map<string, { bytes: number; chunks: number; lang: 'zh-CN' | 'en-US'; gen: number }>();
 
   constructor() {
     const now = Math.floor(Date.now() / 1000);
@@ -330,6 +340,11 @@ export class MockCoCoClient implements CoCoClient {
       text: reply,
       tool_calls: toolCalls,
       ai_backend: 'fallback_parser',
+      ai_profile_id: _options?.modelProfileId ?? this.activeProfileId,
+      model_calls: {
+        used: 1,
+        limit: Math.max(1, Math.min(5, _options?.maxModelCalls ?? 5)),
+      },
       history_status: 'saved',
       task_id: `mock-task-${now}`,
     };
@@ -1100,6 +1115,195 @@ export class MockCoCoClient implements CoCoClient {
       configured: true,
       total: filtered.length,
       certificates: filtered,
+    };
+  }
+
+  async operatorIdentity(): Promise<OperatorIdentityInfo> {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      role: 'console',
+      mode: 'subject',
+      subject_id: 'sub-' + '0'.repeat(32),
+      owner_key: 'subject:' + '0'.repeat(32),
+      credential_fingerprint: 'sha256:0000mockoperator',
+      credential_expires_at: now + 86400 * 30,
+      voice_memory_scope: 'this_subject',
+      control_scope: 'shared_robot_operator',
+    };
+  }
+
+  async workflowRuntime(): Promise<WorkflowRuntimeStatus> {
+    const activeCount = Array.from(this.workflows.values()).filter(
+      (wf) => wf.task.status === 'running',
+    ).length;
+    return {
+      schema_version: 1,
+      scope: 'PROCESS_LOCAL',
+      policy: {
+        max_active: 4,
+        timeout_s: 300,
+        max_model_calls: 16,
+      },
+      active: activeCount,
+      admitting: 0,
+      available: Math.max(0, 4 - activeCount),
+    };
+  }
+
+  async queryWorkflows(req: WorkflowQueryRequest = {}): Promise<WorkflowQueryPage> {
+    const all = Array.from(this.workflows.values());
+    const q = (req.query ?? '').trim().toLowerCase();
+    const matched = all.filter((wf) => {
+      if (req.status && wf.task.status !== req.status) return false;
+      if (
+        q &&
+        !`${wf.task.task_id} ${wf.plan?.goal ?? ''} ${wf.task.summary ?? ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const offset = req.cursor && /^\d+$/.test(req.cursor) ? Number(req.cursor) : 0;
+    const limit = Math.max(1, Math.min(50, req.limit ?? 10));
+    const slice = matched.slice(offset, offset + limit);
+    const hasMore = offset + limit < matched.length;
+    return {
+      tasks: slice.map((wf) => ({
+        task_id: wf.task.task_id,
+        kind: 'workflow' as const,
+        status: wf.task.status,
+        summary: wf.plan?.goal ?? wf.task.summary,
+        updated_at: wf.task.updated_at,
+        followup_available: false,
+      })),
+      has_more: hasMore,
+      next_cursor: hasMore ? String(offset + limit) : null,
+      total_matched: matched.length,
+      retained_count: all.length,
+    };
+  }
+
+  async openVoiceDraftSession(): Promise<VoiceDraftSessionInfo> {
+    const sid = 'asrd-' + String(Date.now()).padStart(32, '0').slice(-32);
+    const lang: 'zh-CN' | 'en-US' = this.language === 'en-US' ? 'en-US' : 'zh-CN';
+    this.draftSessions.set(sid, { bytes: 0, chunks: 0, lang, gen: this.languageGen });
+    return {
+      schema_version: 1,
+      session_id: sid,
+      state: 'OPEN',
+      language: lang,
+      generation: this.languageGen,
+      max_bytes: 262144,
+      idle_ttl_s: 15,
+      draft_only: true,
+    };
+  }
+
+  async pushVoiceDraftChunk(
+    sessionId: string,
+    pcm16Chunk: Uint8Array,
+  ): Promise<VoicePartialDraftChunk> {
+    const sess = this.draftSessions.get(sessionId);
+    if (!sess) throw new ApiError(404, 'Session not found', 'ASR_SESSION_NOT_FOUND');
+    if (sess.gen !== this.languageGen) {
+      this.draftSessions.delete(sessionId);
+      throw new ApiError(409, 'Voice generation changed', 'ASR_STALE');
+    }
+    sess.bytes += pcm16Chunk.byteLength;
+    sess.chunks += 1;
+    return {
+      schema_version: 1,
+      session_id: sessionId,
+      mode: 'partial',
+      state: 'OPEN',
+      partial_text: sess.chunks === 1 ? '[Mock Partial] Check...' : '[Mock Partial] Check robot status',
+      partial_status: 'UPDATED',
+      language: sess.lang,
+      generation: sess.gen,
+      chunk_count: sess.chunks,
+      received_bytes: sess.bytes,
+      duration_ms: Math.floor(sess.bytes / 32),
+      draft_only: true,
+    };
+  }
+
+  async finalizeVoiceDraftSession(sessionId: string): Promise<VoiceDraftTranscription> {
+    const sess = this.draftSessions.get(sessionId);
+    if (!sess) throw new ApiError(404, 'Session not found', 'ASR_SESSION_NOT_FOUND');
+    this.draftSessions.delete(sessionId);
+    if (sess.bytes < 3200) throw new ApiError(422, 'Audio too short', 'ASR_AUDIO_FORMAT');
+    return {
+      schema_version: 1,
+      mode: 'utterance',
+      text: '[Mock Final Draft] Check robot status',
+      language: sess.lang,
+      generation: sess.gen,
+      received_bytes: sess.bytes,
+      duration_ms: Math.floor(sess.bytes / 32),
+    };
+  }
+
+  async cancelVoiceDraftSession(
+    sessionId: string,
+  ): Promise<{ schema_version: 1; session_id: string; cancelled: boolean }> {
+    const existed = this.draftSessions.delete(sessionId);
+    return { schema_version: 1, session_id: sessionId, cancelled: existed };
+  }
+
+  async sentinelNotifications(): Promise<SentinelNoticeFeed> {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      state: 'READY',
+      generated_at: now,
+      retained_only: true,
+      events: [
+        {
+          device_id: 'mock-coco-02',
+          event_id: 'mock-rule-ev-1',
+          rule_id: 'CONTROL_OFFLINE',
+          summary: 'Synthetic Sentinel rule notice: mock-coco-02 lease expired.',
+          severity: 'CRITICAL',
+          status: 'ACTIVE',
+          first_seen_at: now - 300,
+          last_seen_at: now - 60,
+          resolved_at: null,
+          occurrence_count: 1,
+        },
+      ],
+    };
+  }
+
+  async sentinelNoticeReceipts(): Promise<ServerNoticeReceipts> {
+    return {
+      schema_version: 1,
+      owner: 'subject:' + '0'.repeat(32),
+      persistence: 'bounded_memory',
+      keys: [...this.syncedNoticeReceiptKeys],
+      acknowledgment_grants_authority: false,
+    };
+  }
+
+  async saveSentinelNoticeReceipts(keys: string[]): Promise<ServerNoticeReceipts> {
+    this.syncedNoticeReceiptKeys = [...new Set(keys)].slice(-512);
+    return this.sentinelNoticeReceipts();
+  }
+
+  async clearSentinelNoticeReceipts(): Promise<{
+    schema_version: 1;
+    owner: string;
+    persistence: string;
+    cleared: true;
+  }> {
+    this.syncedNoticeReceiptKeys = [];
+    return {
+      schema_version: 1,
+      owner: 'subject:' + '0'.repeat(32),
+      persistence: 'bounded_memory',
+      cleared: true,
     };
   }
 }

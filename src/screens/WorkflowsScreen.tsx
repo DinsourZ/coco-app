@@ -12,6 +12,8 @@ import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
   type AiProfileSummary,
+  type WorkflowQueryItem,
+  type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
   type WorkflowTaskSummary,
 } from '@coco/protocol';
@@ -37,6 +39,10 @@ export function WorkflowsScreen() {
 
   const [recentTasks, setRecentTasks] = useState<WorkflowTaskSummary[]>([]);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<WorkflowRuntimeStatus | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<WorkflowQueryItem[] | null>(null);
+  const [searchCursor, setSearchCursor] = useState<string | null>(null);
   const [skipUnconfirmed, setSkipUnconfirmed] = useState(false);
 
   const [loading, setLoading] = useState(false);
@@ -53,11 +59,13 @@ export function WorkflowsScreen() {
     }
     setLoading(true);
     try {
-      const [recent, profileCat] = await Promise.all([
+      const [recent, profileCat, rt] = await Promise.all([
         client.recentWorkflows(),
         client.aiProfiles().catch(() => null),
+        client.workflowRuntime().catch(() => null),
       ]);
       setRecentTasks(recent.tasks);
+      setRuntimeStatus(rt);
       if (profileCat) {
         setProfiles(profileCat.profiles);
       }
@@ -90,6 +98,27 @@ export function WorkflowsScreen() {
       setError(null);
     } catch (err) {
       setError(operatorErrorMessage(err, 'Could not inspect workflow checkpoint.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSearch = async (appendCursor?: string | null) => {
+    if (!client) return;
+    setLoading(true);
+    try {
+      const page = await client.queryWorkflows({
+        query: searchQuery.trim() || undefined,
+        limit: 10,
+        cursor: appendCursor ?? undefined,
+      });
+      setSearchResults((prev) =>
+        appendCursor && prev ? [...prev, ...page.tasks] : page.tasks,
+      );
+      setSearchCursor(page.has_more ? page.next_cursor : null);
+      setError(null);
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Workflow search unavailable.'));
     } finally {
       setLoading(false);
     }
@@ -203,6 +232,16 @@ export function WorkflowsScreen() {
           <Text style={styles.refreshBtnText}>{loading ? '...' : 'Refresh'}</Text>
         </Pressable>
       </View>
+
+      {runtimeStatus ? (
+        <View style={styles.card}>
+          <Text style={styles.metaText}>
+            Runtime Slots: {runtimeStatus.active}/{runtimeStatus.policy.max_active} active (
+            {runtimeStatus.available} available) · Max Calls Ceiling:{' '}
+            {runtimeStatus.policy.max_model_calls} · Timeout: {runtimeStatus.policy.timeout_s}s
+          </Text>
+        </View>
+      ) : null}
 
       {error ? (
         <View style={styles.errorBox}>
@@ -348,6 +387,44 @@ export function WorkflowsScreen() {
           </View>
         </View>
       ) : null}
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Search Retained History</Text>
+        <View style={styles.actionRow}>
+          <TextInput
+            style={[styles.input, { flex: 1 }]}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Goal or task ID..."
+            placeholderTextColor={colors.textMuted}
+            maxLength={120}
+          />
+          <Pressable style={styles.refreshBtn} onPress={() => void handleSearch(null)}>
+            <Text style={styles.refreshBtnText}>Search</Text>
+          </Pressable>
+        </View>
+        {searchResults ? (
+          <>
+            {searchResults.map((row) => (
+              <Pressable
+                key={`q-${row.task_id}`}
+                style={styles.headerRow}
+                onPress={() => void inspectWorkflow(row.task_id)}
+              >
+                <Text style={styles.taskId}>
+                  {row.task_id} · {row.summary ?? row.status}
+                </Text>
+                <StatusBadge label={row.status.toUpperCase()} tone="neutral" />
+              </Pressable>
+            ))}
+            {searchCursor ? (
+              <Pressable style={styles.refreshBtn} onPress={() => void handleSearch(searchCursor)}>
+                <Text style={styles.refreshBtnText}>Load More</Text>
+              </Pressable>
+            ) : null}
+          </>
+        ) : null}
+      </View>
 
       <View style={styles.headerRow}>
         <Text style={styles.sectionSubtitle}>Recent Workflows ({recentTasks.length})</Text>

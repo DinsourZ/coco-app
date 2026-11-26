@@ -30,6 +30,7 @@ interface ChatMessageItem {
   content: string;
   toolCalls?: ToolCallRecord[];
   backend?: string;
+  modelCalls?: { used: number; limit: number } | null;
 }
 
 export function ChatScreen() {
@@ -51,6 +52,7 @@ export function ChatScreen() {
 
   const [profiles, setProfiles] = useState<AiProfileSummary[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [maxModelCalls, setMaxModelCalls] = useState<number>(5);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
@@ -234,6 +236,7 @@ export function ChatScreen() {
       const resp = await client.chat(trimmed, selectedDeviceId ?? undefined, conversationId, {
         requestId,
         modelProfileId: selectedProfileId,
+        maxModelCalls,
         signal: controller.signal,
       });
       setConversationId(resp.conversation_id);
@@ -245,6 +248,7 @@ export function ChatScreen() {
           content: resp.text,
           toolCalls: resp.tool_calls,
           backend: resp.ai_backend,
+          modelCalls: resp.model_calls ?? null,
         },
       ]);
     } catch (err) {
@@ -342,13 +346,22 @@ export function ChatScreen() {
           >
             <Text style={styles.profileChipText}>Default Model</Text>
           </Pressable>
-          {profiles.map((prof) => (
+            {profiles.map((prof) => (
             <Pressable
               key={prof.id}
               style={[styles.profileChip, selectedProfileId === prof.id && styles.profileChipActive]}
               onPress={() => setSelectedProfileId(prof.id)}
             >
               <Text style={styles.profileChipText}>{prof.label}</Text>
+            </Pressable>
+          ))}
+          {([1, 3, 5] as const).map((cap) => (
+            <Pressable
+              key={`cap-${cap}`}
+              style={[styles.profileChip, maxModelCalls === cap && styles.profileChipActive]}
+              onPress={() => setMaxModelCalls(cap)}
+            >
+              <Text style={styles.profileChipText}>Max {cap} calls</Text>
             </Pressable>
           ))}
         </View>
@@ -495,7 +508,11 @@ export function ChatScreen() {
                 item.role === 'user' ? styles.userRoleText : styles.assistantRoleText,
               ]}
             >
-              {item.role === 'user' ? 'You' : `CoCo (${item.backend ?? 'assistant'})`}
+              {item.role === 'user'
+                ? 'You'
+                : `CoCo (${item.backend ?? 'assistant'}${
+                    item.modelCalls ? ` · calls ${item.modelCalls.used}/${item.modelCalls.limit}` : ''
+                  })`}
             </Text>
             <Text
               style={[

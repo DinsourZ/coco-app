@@ -84,6 +84,34 @@ describe('Phase-2 CoCo App product capabilities', () => {
 
     const pki = await mock.devicePkiCertificates('mock-coco-01');
     expect(pki.certificates[0].status).toBe('active');
+
+    // 6. Verified identity, workflow runtime/query, progressive ASR sessions, & Sentinel receipt sync
+    const ident = await mock.operatorIdentity();
+    expect(ident.mode).toBe('subject');
+    expect(ident.credential_expires_at).toBeGreaterThan(0);
+
+    const rt = await mock.workflowRuntime();
+    expect(rt.policy.max_active).toBe(4);
+    const qPage = await mock.queryWorkflows({ query: 'Check status' });
+    expect(qPage.tasks.length).toBeGreaterThanOrEqual(1);
+
+    const ds = await mock.openVoiceDraftSession();
+    const partial = await mock.pushVoiceDraftChunk(ds.session_id, new Uint8Array(3200));
+    expect(partial.mode).toBe('partial');
+    const finalized = await mock.finalizeVoiceDraftSession(ds.session_id);
+    expect(finalized.mode).toBe('utterance');
+
+    const notices = await mock.sentinelNotifications();
+    expect(notices.events.length).toBeGreaterThanOrEqual(1);
+    const ruleKey = JSON.stringify([
+      notices.events[0].device_id,
+      notices.events[0].event_id,
+      notices.events[0].occurrence_count,
+      notices.events[0].status,
+    ]);
+    const synced = await mock.saveSentinelNoticeReceipts([ruleKey]);
+    expect(synced.keys).toEqual([ruleKey]);
+    expect(synced.acknowledgment_grants_authority).toBe(false);
   });
 
   it('wires exact HTTP contracts for workflows, voice PCM/WAV, interaction presets, and timeline', async () => {

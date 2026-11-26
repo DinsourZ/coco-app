@@ -50,6 +50,7 @@ export interface ChatResponse {
   ai_backend: 'openai_compatible' | 'fallback_parser';
   ai_profile_id?: string | null;
   ai_usage?: AiTurnUsage | null;
+  model_calls?: { used: number; limit: number } | null;
   history_status?: 'disabled' | 'saved' | 'not_saved' | 'bypassed';
   task_id?: string | null;
 }
@@ -546,4 +547,108 @@ export interface DevicePkiCertificateList {
   configured: boolean;
   total?: number;
   certificates: DevicePkiCertificateSummary[];
+}
+
+export interface OperatorIdentityInfo {
+  schema_version: 1;
+  role: AccessRole;
+  mode: 'subject' | 'legacy_credential';
+  subject_id: string | null;
+  owner_key: string;
+  credential_fingerprint: string;
+  credential_expires_at: number | null;
+  voice_memory_scope: 'unassigned' | 'this_subject' | 'another_subject';
+  control_scope: string;
+}
+
+export interface WorkflowRuntimeStatus {
+  schema_version: 1;
+  scope: string;
+  policy: {
+    max_active: number;
+    timeout_s: number;
+    max_model_calls: number;
+  };
+  active: number;
+  admitting: number;
+  available: number;
+}
+
+export interface WorkflowQueryRequest {
+  query?: string;
+  status?: string;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface WorkflowQueryItem {
+  task_id: string;
+  kind: 'workflow';
+  status: string;
+  summary: string | null;
+  updated_at: number;
+  followup_available: boolean;
+}
+
+export interface WorkflowQueryPage {
+  tasks: WorkflowQueryItem[];
+  has_more: boolean;
+  next_cursor: string | null;
+  total_matched: number;
+  retained_count: number;
+}
+
+export interface VoiceDraftSessionInfo {
+  schema_version: 1;
+  session_id: string;
+  state: 'OPEN';
+  language: 'zh-CN' | 'en-US';
+  generation: number;
+  max_bytes: number;
+  idle_ttl_s: number;
+  draft_only: true;
+}
+
+export interface VoicePartialDraftChunk {
+  schema_version: 1;
+  session_id: string;
+  mode: 'partial';
+  state: 'OPEN';
+  partial_text: string;
+  partial_status: 'BUFFERING' | 'UPDATED' | 'SILENCE' | 'DEFERRED_BUSY';
+  language: 'zh-CN' | 'en-US';
+  generation: number;
+  chunk_count: number;
+  received_bytes: number;
+  duration_ms: number;
+  draft_only: true;
+}
+
+export interface SentinelRuleNotice {
+  device_id: string;
+  event_id: string;
+  rule_id: string;
+  summary: string;
+  severity: string;
+  status: 'ACTIVE' | 'RESOLVED';
+  first_seen_at: number;
+  last_seen_at: number;
+  resolved_at: number | null;
+  occurrence_count: number;
+}
+
+export interface SentinelNoticeFeed {
+  schema_version: 1;
+  state: 'READY' | 'NO_STORAGE';
+  generated_at: number;
+  retained_only: boolean;
+  events: SentinelRuleNotice[];
+}
+
+export interface ServerNoticeReceipts {
+  schema_version: 1;
+  owner: string;
+  persistence: 'sqlite' | 'bounded_memory';
+  keys: string[];
+  acknowledgment_grants_authority: false;
 }

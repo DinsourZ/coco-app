@@ -34,19 +34,27 @@ import {
   type LanguageSettings,
   type MotionAction,
   type MotionCommandResponse,
+  type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
   type RevokedDeviceCredential,
   type SavedConversation,
   type SavedTranscript,
+  type SentinelNoticeFeed,
+  type ServerNoticeReceipts,
   type TimelineSource,
   type UnifiedTimelineResponse,
+  type VoiceDraftSessionInfo,
   type VoiceDraftTranscription,
+  type VoicePartialDraftChunk,
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
   type WorkflowLaunchRequest,
+  type WorkflowQueryPage,
+  type WorkflowQueryRequest,
   type WorkflowRecentList,
+  type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
 } from '@coco/protocol';
 import type { InMemoryAuthStore } from './authStore';
@@ -807,5 +815,122 @@ export class HttpCoCoClient implements CoCoClient {
       `/api/device-pki/certificates${suffix}`,
       { signal },
     );
+  }
+
+  operatorIdentity(signal?: AbortSignal): Promise<OperatorIdentityInfo> {
+    return this.authFetch<OperatorIdentityInfo>('console', '/api/identity', { signal });
+  }
+
+  workflowRuntime(signal?: AbortSignal): Promise<WorkflowRuntimeStatus> {
+    return this.authFetch<WorkflowRuntimeStatus>('console', '/api/workflows/runtime', { signal });
+  }
+
+  queryWorkflows(
+    req: WorkflowQueryRequest = {},
+    signal?: AbortSignal,
+  ): Promise<WorkflowQueryPage> {
+    return this.authFetch<WorkflowQueryPage>('console', '/api/workflows/query', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+  }
+
+  openVoiceDraftSession(signal?: AbortSignal): Promise<VoiceDraftSessionInfo> {
+    return this.authFetch<VoiceDraftSessionInfo>(
+      'console',
+      '/api/voice/transcribe/sessions',
+      { method: 'POST', signal },
+    );
+  }
+
+  pushVoiceDraftChunk(
+    sessionId: string,
+    pcm16Chunk: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<VoicePartialDraftChunk> {
+    if (!/^asrd-[0-9a-f]{32}$/.test(sessionId)) {
+      return Promise.reject(new Error('Invalid voice draft session identity'));
+    }
+    if (pcm16Chunk.byteLength < 640 || pcm16Chunk.byteLength % 2 !== 0) {
+      return Promise.reject(new Error('PCM16 chunk must be >= 640 even bytes'));
+    }
+    return this.authFetch<VoicePartialDraftChunk>(
+      'console',
+      `/api/voice/transcribe/sessions/${pathPart(sessionId)}/chunks`,
+      {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'audio/pcm;rate=16000;channels=1' },
+        body: pcm16Chunk as unknown as BodyInit,
+      },
+    );
+  }
+
+  finalizeVoiceDraftSession(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<VoiceDraftTranscription> {
+    if (!/^asrd-[0-9a-f]{32}$/.test(sessionId)) {
+      return Promise.reject(new Error('Invalid voice draft session identity'));
+    }
+    return this.authFetch<VoiceDraftTranscription>(
+      'console',
+      `/api/voice/transcribe/sessions/${pathPart(sessionId)}/finalize`,
+      { method: 'POST', signal },
+    );
+  }
+
+  cancelVoiceDraftSession(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; session_id: string; cancelled: boolean }> {
+    if (!/^asrd-[0-9a-f]{32}$/.test(sessionId)) {
+      return Promise.reject(new Error('Invalid voice draft session identity'));
+    }
+    return this.authFetch('console', `/api/voice/transcribe/sessions/${pathPart(sessionId)}`, {
+      method: 'DELETE',
+      signal,
+    });
+  }
+
+  sentinelNotifications(signal?: AbortSignal): Promise<SentinelNoticeFeed> {
+    return this.authFetch<SentinelNoticeFeed>('console', '/api/sentinel/v1/notifications', {
+      signal,
+    });
+  }
+
+  sentinelNoticeReceipts(signal?: AbortSignal): Promise<ServerNoticeReceipts> {
+    return this.authFetch<ServerNoticeReceipts>(
+      'console',
+      '/api/sentinel/v1/notifications/receipts',
+      { signal },
+    );
+  }
+
+  saveSentinelNoticeReceipts(
+    keys: string[],
+    signal?: AbortSignal,
+  ): Promise<ServerNoticeReceipts> {
+    return this.authFetch<ServerNoticeReceipts>(
+      'console',
+      '/api/sentinel/v1/notifications/receipts',
+      {
+        method: 'PUT',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys }),
+      },
+    );
+  }
+
+  clearSentinelNoticeReceipts(
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; owner: string; persistence: string; cleared: true }> {
+    return this.authFetch('console', '/api/sentinel/v1/notifications/receipts', {
+      method: 'DELETE',
+      signal,
+    });
   }
 }

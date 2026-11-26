@@ -13,7 +13,11 @@ import {
   PHASE1_UNIMPLEMENTED_CAPABILITIES,
   operatorErrorMessage,
 } from '@coco/api-client';
-import type { LanguageSettings, VoiceRuntimeStatus } from '@coco/protocol';
+import type {
+  LanguageSettings,
+  OperatorIdentityInfo,
+  VoiceRuntimeStatus,
+} from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
@@ -28,6 +32,7 @@ export function SettingsScreen() {
     setAllowInsecureLocalHttp,
     configError,
     authStore,
+    authRevision,
     setRoleToken,
     clearAllTokens,
     client,
@@ -43,6 +48,7 @@ export function SettingsScreen() {
   const [approverTokenDraft, setApproverTokenDraft] = useState('');
   const [langSettings, setLangSettings] = useState<LanguageSettings | null>(null);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeStatus | null>(null);
+  const [operatorIdentity, setOperatorIdentity] = useState<OperatorIdentityInfo | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -50,24 +56,30 @@ export function SettingsScreen() {
     if (!client) {
       setLangSettings(null);
       setVoiceRuntime(null);
+      setOperatorIdentity(null);
       return;
     }
     try {
-      const [lang, voice] = await Promise.all([
+      const [lang, voice, ident] = await Promise.all([
         client.getLanguage(),
         client.getVoiceRuntime(),
+        mode === 'mock' || authStore.hasToken('console')
+          ? client.operatorIdentity().catch(() => null)
+          : Promise.resolve(null),
       ]);
       setLangSettings(lang);
       setVoiceRuntime(voice);
+      setOperatorIdentity(ident);
       setStatusError(null);
     } catch (err) {
       setStatusError(operatorErrorMessage(err, 'Could not load language/voice metadata.'));
     }
-  }, [client]);
+  }, [client, mode, authStore]);
 
   useEffect(() => {
+    setOperatorIdentity(null);
     void loadRuntimeMetadata();
-  }, [loadRuntimeMetadata]);
+  }, [loadRuntimeMetadata, authRevision]);
 
   const handleApplyUrl = () => {
     setBackendUrl(urlDraft.trim());
@@ -226,6 +238,36 @@ export function SettingsScreen() {
           <Text style={styles.errorText}>{statusError}</Text>
         </View>
       ) : null}
+
+      {/* Verified Operator Identity & Credential Window */}
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Verified Account &amp; Credential Window</Text>
+        {operatorIdentity ? (
+          <>
+            <View style={styles.row}>
+              <StatusBadge label={`MODE: ${operatorIdentity.mode.toUpperCase()}`} tone="accent" />
+              <StatusBadge
+                label={`VOICE MEM: ${operatorIdentity.voice_memory_scope.toUpperCase()}`}
+                tone="neutral"
+              />
+            </View>
+            <Text style={styles.mutedText}>Owner Key: {operatorIdentity.owner_key}</Text>
+            <Text style={styles.mutedText}>
+              Credential Fingerprint: {operatorIdentity.credential_fingerprint}
+            </Text>
+            <Text style={styles.mutedText}>
+              Expires:{' '}
+              {operatorIdentity.credential_expires_at !== null
+                ? new Date(operatorIdentity.credential_expires_at * 1000).toISOString()
+                : 'unbounded / unknown'}
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.mutedText}>
+            Provide a valid Console in-memory token to verify account scope and credential expiry.
+          </Text>
+        )}
+      </View>
 
       {/* Global Language & Read-Only Voice Runtime Status */}
       <View style={styles.card}>
