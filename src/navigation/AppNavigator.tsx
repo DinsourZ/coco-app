@@ -6,12 +6,14 @@ import { ChatScreen } from '../screens/ChatScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { PairingScreen } from '../screens/PairingScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
+import { WorkflowsScreen } from '../screens/WorkflowsScreen';
 import { colors, MIN_TOUCH_TARGET, spacing } from '../theme/tokens';
 
-export type AppTab = 'chat' | 'devices' | 'pairing' | 'settings';
+export type AppTab = 'chat' | 'workflows' | 'devices' | 'pairing' | 'settings';
 
 const TABS: ReadonlyArray<{ id: AppTab; label: string }> = [
   { id: 'chat', label: 'Chat' },
+  { id: 'workflows', label: 'Workflows' },
   { id: 'devices', label: 'Devices' },
   { id: 'pairing', label: 'Pairing' },
   { id: 'settings', label: 'Settings' },
@@ -27,6 +29,7 @@ export function AppNavigator() {
 
       <View style={styles.body}>
         {activeTab === 'chat' ? <ChatScreen /> : null}
+        {activeTab === 'workflows' ? <WorkflowsScreen /> : null}
         {activeTab === 'devices' ? <DevicesScreen /> : null}
         {activeTab === 'pairing' ? <PairingScreen /> : null}
         {activeTab === 'settings' ? <SettingsScreen /> : null}

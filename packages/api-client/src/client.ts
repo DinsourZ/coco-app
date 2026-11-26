@@ -10,17 +10,26 @@ import {
   validApprovalId,
   validChatRequestId,
   type AccessRole,
+  type AiProfileCatalog,
   type Approval,
   type CanceledDevicePairingTicket,
   type ChatCancellation,
   type ChatResponse,
+  type CompanionMemoryItem,
+  type CompanionMemoryList,
+  type CompanionMemoryUpsertRequest,
   type ControlContext,
   type ConversationList,
   type CreatedDevicePairingTicket,
   type DeviceCredentialList,
   type DeviceInfo,
+  type DeviceInteractionState,
+  type DeviceOtaReadinessSummary,
   type DevicePairingTicketList,
+  type DevicePkiCertificateList,
   type HealthInfo,
+  type InteractionExecutionResult,
+  type InteractionPresetId,
   type IssuedDeviceCredential,
   type LanguageSettings,
   type MotionAction,
@@ -30,7 +39,15 @@ import {
   type RevokedDeviceCredential,
   type SavedConversation,
   type SavedTranscript,
+  type TimelineSource,
+  type UnifiedTimelineResponse,
+  type VoiceDraftTranscription,
   type VoiceRuntimeStatus,
+  type VoiceSpeechWavResult,
+  type WorkflowContinueRequest,
+  type WorkflowLaunchRequest,
+  type WorkflowRecentList,
+  type WorkflowSnapshot,
 } from '@coco/protocol';
 import type { InMemoryAuthStore } from './authStore';
 import { validateBackendUrl, type BackendConfig } from './config';
@@ -219,6 +236,8 @@ export class HttpCoCoClient implements CoCoClient {
         text,
         device_id: deviceId ?? null,
         ...(options.requestId ? { request_id: options.requestId } : {}),
+        ...(options.modelProfileId ? { model_profile_id: options.modelProfileId } : {}),
+        ...(options.maxModelCalls !== undefined ? { max_model_calls: options.maxModelCalls } : {}),
         ...(conversationId ? { conversation_id: conversationId, remember: true } : {}),
       }),
     });
@@ -505,5 +524,288 @@ export class HttpCoCoClient implements CoCoClient {
 
   getVoiceRuntime(signal?: AbortSignal): Promise<VoiceRuntimeStatus> {
     return this.publicFetch<VoiceRuntimeStatus>('/api/voice/runtime', { signal });
+  }
+
+  aiProfiles(signal?: AbortSignal): Promise<AiProfileCatalog> {
+    return this.authFetch<AiProfileCatalog>('console', '/api/ai/profiles', { signal });
+  }
+
+  selectAiProfile(profileId: string, signal?: AbortSignal): Promise<AiProfileCatalog> {
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profileId)) {
+      return Promise.reject(new Error('Invalid model profile identity'));
+    }
+    return this.authFetch<AiProfileCatalog>('console', '/api/ai/profiles/active', {
+      method: 'PUT',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile_id: profileId }),
+    });
+  }
+
+  memories(
+    params: { category?: string; query?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<CompanionMemoryList> {
+    const qs = new URLSearchParams();
+    if (params.category) qs.set('category', params.category);
+    if (params.query) qs.set('q', params.query);
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.authFetch<CompanionMemoryList>('console', `/api/memory${suffix}`, { signal });
+  }
+
+  upsertMemory(
+    req: CompanionMemoryUpsertRequest,
+    signal?: AbortSignal,
+  ): Promise<{ item: CompanionMemoryItem; created?: boolean }> {
+    return this.authFetch<{ item: CompanionMemoryItem; created?: boolean }>(
+      'console',
+      '/api/memory/items',
+      {
+        method: 'PUT',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: req.key,
+          category: req.category,
+          summary: req.summary,
+          pinned: req.pinned ?? false,
+        }),
+      },
+    );
+  }
+
+  deleteMemory(
+    memoryId: string,
+    signal?: AbortSignal,
+  ): Promise<{ deleted: true; memory_id: string; key: string }> {
+    if (!/^[A-Za-z0-9._-]{12,40}$/.test(memoryId)) {
+      return Promise.reject(new Error('Invalid memory item identity'));
+    }
+    return this.authFetch<{ deleted: true; memory_id: string; key: string }>(
+      'console',
+      `/api/memory/items/${pathPart(memoryId)}`,
+      { method: 'DELETE', signal },
+    );
+  }
+
+  recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList> {
+    return this.authFetch<WorkflowRecentList>('console', '/api/workflows', { signal });
+  }
+
+  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
+      return Promise.reject(new Error('Invalid workflow task identity'));
+    }
+    return this.authFetch<WorkflowSnapshot>('console', `/api/workflows/${pathPart(taskId)}`, {
+      signal,
+    });
+  }
+
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!validChatRequestId(req.request_id)) {
+      return Promise.reject(new Error('Invalid workflow request identity'));
+    }
+    return this.authFetch<WorkflowSnapshot>('console', '/api/workflows', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+  }
+
+  continueWorkflow(
+    taskId: string,
+    req: WorkflowContinueRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkflowSnapshot> {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId) || !validChatRequestId(req.request_id)) {
+      return Promise.reject(new Error('Invalid workflow continuation identity'));
+    }
+    return this.authFetch<WorkflowSnapshot>(
+      'console',
+      `/api/workflows/${pathPart(taskId)}/continue`,
+      {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
+      return Promise.reject(new Error('Invalid workflow task identity'));
+    }
+    return this.authFetch<WorkflowSnapshot>(
+      'console',
+      `/api/workflows/${pathPart(taskId)}/cancel`,
+      { method: 'POST', signal },
+    );
+  }
+
+  transcribePcm16Draft(
+    pcm16Mono16k: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<VoiceDraftTranscription> {
+    if (pcm16Mono16k.byteLength < 3200 || pcm16Mono16k.byteLength % 2 !== 0) {
+      return Promise.reject(new Error('PCM16 draft must be >= 3200 even bytes at 16 kHz mono'));
+    }
+    return this.authFetch<VoiceDraftTranscription>('console', '/api/voice/transcribe', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'audio/pcm;rate=16000;channels=1' },
+      body: pcm16Mono16k as unknown as BodyInit,
+    });
+  }
+
+  fetchReplySpeechWav(
+    text: string,
+    language?: 'zh-CN' | 'en-US',
+    signal?: AbortSignal,
+  ): Promise<VoiceSpeechWavResult> {
+    return this.authFetch<VoiceSpeechWavResult>(
+      'console',
+      '/api/voice/speech',
+      {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          ...(language ? { language } : {}),
+        }),
+      },
+      async (response) => {
+        if (!response.ok) {
+          await parseJsonOrThrow(response);
+        }
+        const buf = new Uint8Array(await response.arrayBuffer());
+        const validRiffHeader =
+          buf.byteLength >= 44 &&
+          buf[0] === 0x52 &&
+          buf[1] === 0x49 &&
+          buf[2] === 0x46 &&
+          buf[3] === 0x46;
+        const langHeader = response.headers.get('X-CoCo-Language');
+        const genRaw = response.headers.get('X-CoCo-Voice-Generation');
+        const generation = genRaw && /^\d+$/.test(genRaw) ? Number(genRaw) : null;
+        return {
+          byteLength: buf.byteLength,
+          language: langHeader,
+          generation,
+          validRiffHeader,
+        };
+      },
+    );
+  }
+
+  deviceInteractionState(
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<DeviceInteractionState> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    return this.authFetch<DeviceInteractionState>(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/interaction-state`,
+      { signal },
+    );
+  }
+
+  runInteractionPreset(
+    deviceId: string,
+    presetId: InteractionPresetId,
+    context: ControlContext,
+    options: { allowDegradedFaceOnly?: boolean; includeBeep?: boolean } = {},
+    signal?: AbortSignal,
+  ): Promise<InteractionExecutionResult> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(controlContextHeaders(context) ?? {}),
+    };
+    return this.authFetch<InteractionExecutionResult>(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/behavior/${pathPart(presetId)}`,
+      {
+        method: 'POST',
+        signal,
+        headers,
+        body: JSON.stringify({
+          allow_degraded_face_only: options.allowDegradedFaceOnly ?? true,
+          ...(options.includeBeep !== undefined ? { include_beep: options.includeBeep } : {}),
+        }),
+      },
+    );
+  }
+
+  deviceTimeline(
+    params: {
+      deviceId?: string | null;
+      source?: TimelineSource;
+      unacknowledgedOnly?: boolean;
+      limit?: number;
+    } = {},
+    signal?: AbortSignal,
+  ): Promise<UnifiedTimelineResponse> {
+    const qs = new URLSearchParams();
+    if (params.deviceId) qs.set('device_id', params.deviceId);
+    if (params.source) qs.set('source', params.source);
+    if (params.unacknowledgedOnly) qs.set('unacknowledged_only', 'true');
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.authFetch<UnifiedTimelineResponse>('console', `/api/device-timeline${suffix}`, {
+      signal,
+    });
+  }
+
+  acknowledgeTimeline(
+    notificationIds: string[],
+    note = '',
+    signal?: AbortSignal,
+  ): Promise<{
+    schema_version: 1;
+    ack_persistence: 'sqlite' | 'bounded_memory';
+    acknowledged_count: number;
+    acknowledgment_grants_authority: false;
+  }> {
+    return this.authFetch('console', '/api/device-timeline/acknowledge', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notification_ids: notificationIds, note }),
+    });
+  }
+
+  deviceOtaReadiness(
+    deviceId: string,
+    channel: 'stable' | 'candidate' | 'maintenance' = 'stable',
+    signal?: AbortSignal,
+  ): Promise<DeviceOtaReadinessSummary> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    return this.authFetch<DeviceOtaReadinessSummary>(
+      'console',
+      `/api/ota/devices/${pathPart(deviceId)}/readiness?channel=${pathPart(channel)}`,
+      { signal },
+    );
+  }
+
+  devicePkiCertificates(
+    deviceId?: string,
+    signal?: AbortSignal,
+  ): Promise<DevicePkiCertificateList> {
+    const suffix = deviceId ? `?device_id=${pathPart(deviceId)}` : '';
+    return this.authFetch<DevicePkiCertificateList>(
+      'console',
+      `/api/device-pki/certificates${suffix}`,
+      { signal },
+    );
   }
 }

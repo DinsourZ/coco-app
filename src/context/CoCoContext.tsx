@@ -55,6 +55,7 @@ export interface CoCoContextValue {
   stopBusy: boolean;
   lastStopOutcome: StopOutcome | null;
   triggerEmergencyStop: (deviceId?: string) => Promise<StopOutcome>;
+  workflowSocketRevision: number;
   isForeground: boolean;
 }
 
@@ -93,6 +94,7 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
 
   const [stopBusy, setStopBusy] = useState(false);
   const [lastStopOutcome, setLastStopOutcome] = useState<StopOutcome | null>(null);
+  const [workflowSocketRevision, setWorkflowSocketRevision] = useState(0);
   const [isForeground, setIsForeground] = useState<boolean>(AppState.currentState === 'active');
 
   useEffect(() => {
@@ -234,6 +236,8 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
         onMessage: (event) => {
           if (event.type === 'app.device_update') {
             void refreshDevices();
+          } else if (event.type === 'app.workflow_update') {
+            setWorkflowSocketRevision((rev) => rev + 1);
           }
         },
       });
@@ -346,6 +350,7 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
     stopBusy,
     lastStopOutcome,
     triggerEmergencyStop,
+    workflowSocketRevision,
     isForeground,
   };
 

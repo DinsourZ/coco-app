@@ -310,3 +310,240 @@ export interface AppSocketInboundEvent {
   device_id?: string;
   [key: string]: unknown;
 }
+
+// ---- Phase-2 Product Capabilities: AI Profiles, Memory, Workflows, Voice, Governance ----
+
+export interface AiProfileSummary {
+  id: string;
+  label: string;
+  model: string;
+  configured: boolean;
+  active?: boolean;
+  breaker_state?: string;
+}
+
+export interface AiProfileCatalog {
+  active_profile_id: string | null;
+  fallback_order: string[];
+  profiles: AiProfileSummary[];
+}
+
+export type MemoryCategory = 'profile' | 'preference' | 'fact' | 'routine' | 'note';
+
+export interface CompanionMemoryItem {
+  memory_id: string;
+  key: string;
+  category: MemoryCategory | string;
+  summary: string;
+  pinned: boolean;
+  updated_at: number;
+}
+
+export interface CompanionMemoryList {
+  enabled: boolean;
+  voice_mode: 'off' | 'read' | 'read_write';
+  categories: string[];
+  max_entries: number;
+  total_entries: number;
+  pinned_entries: number;
+  items: CompanionMemoryItem[];
+}
+
+export interface CompanionMemoryUpsertRequest {
+  key: string;
+  category: MemoryCategory | string;
+  summary: string;
+  pinned?: boolean;
+}
+
+export interface WorkflowPlanStep {
+  text: string;
+  status: 'todo' | 'doing' | 'done';
+}
+
+export interface WorkflowTaskSummary {
+  task_id: string;
+  status: string;
+  summary: string | null;
+  updated_at: number;
+  error_category?: string | null;
+}
+
+export interface WorkflowRecentList {
+  schema_version: 1;
+  scope: string;
+  tasks: WorkflowTaskSummary[];
+}
+
+export interface WorkflowSnapshot {
+  schema_version: 1;
+  task: WorkflowTaskSummary & Record<string, unknown>;
+  model_calls: { used: number; limit: number; source: 'LIVE' | 'CHECKPOINT' } | null;
+  requested_profile_id: string | null;
+  response_profile_id: string | null;
+  conversation_id: string;
+  storage: 'PERSISTED' | 'PROCESS_LOCAL';
+  revision: number;
+  plan: {
+    goal: string;
+    steps: WorkflowPlanStep[];
+    note?: string;
+  } | null;
+  completed_steps: number;
+  total_steps: number;
+  effects_confirmed: boolean;
+  automatic_replay: boolean;
+  state?: string;
+  cancellation_requested?: boolean;
+}
+
+export interface WorkflowLaunchRequest {
+  goal: string;
+  steps: string[];
+  request_id: string;
+  remember?: boolean;
+  max_model_calls?: number;
+  model_profile_id?: string | null;
+  device_id?: string | null;
+}
+
+export interface WorkflowContinueRequest extends WorkflowLaunchRequest {
+  expected_revision: number;
+  skip_unconfirmed_step?: boolean;
+}
+
+export interface VoiceDraftTranscription {
+  schema_version: 1;
+  mode: 'utterance';
+  text: string;
+  language: 'zh-CN' | 'en-US';
+  generation: number;
+  received_bytes: number;
+  duration_ms: number;
+}
+
+export interface VoiceSpeechWavResult {
+  byteLength: number;
+  language: string | null;
+  generation: number | null;
+  validRiffHeader: boolean;
+}
+
+export type InteractionPresetId =
+  | 'greet'
+  | 'acknowledge'
+  | 'listening_focus'
+  | 'thinking_pose'
+  | 'calm_sleep';
+
+export interface DeviceInteractionState {
+  schema_version: 1;
+  generated_at: number;
+  device_id: string;
+  mode: 'REAL_DEVICE' | 'SIMULATION' | 'ONLINE_UNATTESTED' | 'OFFLINE';
+  online: boolean;
+  lease_status: string;
+  control_session_id: string | null;
+  connection_generation: number | null;
+  recommended_preset: InteractionPresetId;
+  auto_dispatched: false;
+  hardware_verification: string;
+  hardware_motion_verified: boolean;
+  motion_gate: {
+    dangerous_control_enabled: boolean;
+    dangerous_control_reason: string;
+    motion_fault: string | null;
+    motion_recovery_required: boolean | null;
+    head_gesture_allowed: boolean;
+    head_blocked_reason: string | null;
+  };
+}
+
+export interface InteractionExecutionResult {
+  schema_version: 1;
+  device_id: string;
+  preset_id: InteractionPresetId;
+  mode: string;
+  degraded_face_only: boolean;
+  head_gesture_status: string;
+  head_gesture_skipped_reason: string | null;
+  aborted_reason: string | null;
+  steps: Array<{
+    step: 'face' | 'head' | 'beep';
+    command_id: string;
+    action: string;
+    status: string;
+    ok: boolean | null;
+    error_code: string | null;
+  }>;
+  actuates_tracks: false;
+  hardware_motion_verified: boolean;
+}
+
+export type TimelineSource =
+  | 'sentinel_alert'
+  | 'device_event'
+  | 'device_pki'
+  | 'ota_governance'
+  | 'live_registry';
+
+export interface UnifiedTimelineItem {
+  notification_id: string;
+  source: TimelineSource;
+  device_id: string | null;
+  occurred_at: number;
+  clock_source: string;
+  severity: 'critical' | 'warning' | 'info';
+  status: string;
+  title: string;
+  summary: string;
+  ephemeral: boolean;
+  acknowledged: boolean;
+  acknowledged_at: number | null;
+  acknowledged_note: string | null;
+}
+
+export interface UnifiedTimelineResponse {
+  schema_version: 1;
+  generated_at: number;
+  device_id: string | null;
+  ack_persistence: 'sqlite' | 'bounded_memory';
+  acknowledgment_grants_authority: false;
+  source_states: Record<TimelineSource, string>;
+  unacknowledged_count: number;
+  items: UnifiedTimelineItem[];
+}
+
+export interface DeviceOtaReadinessSummary {
+  schema_version: 1;
+  device_id: string;
+  device_source: 'REAL_DEVICE' | 'SIMULATION' | 'OFFLINE' | 'UNKNOWN';
+  channel: 'stable' | 'candidate' | 'maintenance';
+  verdict: string;
+  blockers: string[];
+  version_status: string;
+  observed_firmware: string | null;
+  device_update_authorized: false;
+  auto_flash_enabled: false;
+  hardware_ab_verified: false;
+}
+
+export interface DevicePkiCertificateSummary {
+  serial_hex: string;
+  device_id: string;
+  fingerprint_sha256: string;
+  status: 'active' | 'expired' | 'revoked';
+  issued_at: number;
+  not_after: number;
+  expiring_soon: boolean;
+  seconds_until_expiry: number;
+  revoked_at: number | null;
+  revocation_reason: string | null;
+}
+
+export interface DevicePkiCertificateList {
+  schema_version: 1;
+  configured: boolean;
+  total?: number;
+  certificates: DevicePkiCertificateSummary[];
+}

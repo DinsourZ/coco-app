@@ -1,15 +1,24 @@
 import type {
+  AiProfileCatalog,
   Approval,
   CanceledDevicePairingTicket,
   ChatCancellation,
   ChatResponse,
+  CompanionMemoryItem,
+  CompanionMemoryList,
+  CompanionMemoryUpsertRequest,
   ControlContext,
   ConversationList,
   CreatedDevicePairingTicket,
   DeviceCredentialList,
   DeviceInfo,
+  DeviceInteractionState,
+  DeviceOtaReadinessSummary,
   DevicePairingTicketList,
+  DevicePkiCertificateList,
   HealthInfo,
+  InteractionExecutionResult,
+  InteractionPresetId,
   IssuedDeviceCredential,
   LanguageSettings,
   MotionAction,
@@ -18,11 +27,21 @@ import type {
   OwnedApprovals,
   RevokedDeviceCredential,
   SavedTranscript,
+  TimelineSource,
+  UnifiedTimelineResponse,
+  VoiceDraftTranscription,
   VoiceRuntimeStatus,
+  VoiceSpeechWavResult,
+  WorkflowContinueRequest,
+  WorkflowLaunchRequest,
+  WorkflowRecentList,
+  WorkflowSnapshot,
 } from '@coco/protocol';
 
 export interface ChatRequestOptions {
   requestId?: string;
+  modelProfileId?: string | null;
+  maxModelCalls?: number;
   signal?: AbortSignal;
 }
 
@@ -91,6 +110,87 @@ export interface CoCoClient {
   getLanguage(signal?: AbortSignal): Promise<LanguageSettings>;
   setLanguage(language: string, signal?: AbortSignal): Promise<LanguageSettings>;
   getVoiceRuntime(signal?: AbortSignal): Promise<VoiceRuntimeStatus>;
+
+  // Multi-model AI profiles
+  aiProfiles(signal?: AbortSignal): Promise<AiProfileCatalog>;
+  selectAiProfile(profileId: string, signal?: AbortSignal): Promise<AiProfileCatalog>;
+
+  // Structured companion memory (data-only context; never re-authorizes actions)
+  memories(
+    params?: { category?: string; query?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<CompanionMemoryList>;
+  upsertMemory(
+    req: CompanionMemoryUpsertRequest,
+    signal?: AbortSignal,
+  ): Promise<{ item: CompanionMemoryItem; created?: boolean }>;
+  deleteMemory(
+    memoryId: string,
+    signal?: AbortSignal,
+  ): Promise<{ deleted: true; memory_id: string; key: string }>;
+
+  // Bounded multi-step workflows
+  recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
+  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  continueWorkflow(
+    taskId: string,
+    req: WorkflowContinueRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkflowSnapshot>;
+  cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+
+  // Private bounded voice draft ASR & validated WAV speech synthesis
+  transcribePcm16Draft(
+    pcm16Mono16k: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<VoiceDraftTranscription>;
+  fetchReplySpeechWav(
+    text: string,
+    language?: 'zh-CN' | 'en-US',
+    signal?: AbortSignal,
+  ): Promise<VoiceSpeechWavResult>;
+
+  // Coordinated safe device interaction presets, unified timeline, OTA & PKI governance
+  deviceInteractionState(
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<DeviceInteractionState>;
+  runInteractionPreset(
+    deviceId: string,
+    presetId: InteractionPresetId,
+    context: ControlContext,
+    options?: { allowDegradedFaceOnly?: boolean; includeBeep?: boolean },
+    signal?: AbortSignal,
+  ): Promise<InteractionExecutionResult>;
+  deviceTimeline(
+    params?: {
+      deviceId?: string | null;
+      source?: TimelineSource;
+      unacknowledgedOnly?: boolean;
+      limit?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<UnifiedTimelineResponse>;
+  acknowledgeTimeline(
+    notificationIds: string[],
+    note?: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    schema_version: 1;
+    ack_persistence: 'sqlite' | 'bounded_memory';
+    acknowledged_count: number;
+    acknowledgment_grants_authority: false;
+  }>;
+  deviceOtaReadiness(
+    deviceId: string,
+    channel?: 'stable' | 'candidate' | 'maintenance',
+    signal?: AbortSignal,
+  ): Promise<DeviceOtaReadinessSummary>;
+  devicePkiCertificates(
+    deviceId?: string,
+    signal?: AbortSignal,
+  ): Promise<DevicePkiCertificateList>;
 }
 
 /**

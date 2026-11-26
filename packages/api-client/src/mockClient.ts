@@ -1,18 +1,27 @@
 import {
   isValidDeviceId,
+  type AiProfileCatalog,
   type Approval,
   type CanceledDevicePairingTicket,
   type ChatCancellation,
   type ChatResponse,
+  type CompanionMemoryItem,
+  type CompanionMemoryList,
+  type CompanionMemoryUpsertRequest,
   type ControlContext,
   type ConversationList,
   type CreatedDevicePairingTicket,
   type DeviceCredential,
   type DeviceCredentialList,
   type DeviceInfo,
+  type DeviceInteractionState,
+  type DeviceOtaReadinessSummary,
   type DevicePairingTicket,
   type DevicePairingTicketList,
+  type DevicePkiCertificateList,
   type HealthInfo,
+  type InteractionExecutionResult,
+  type InteractionPresetId,
   type IssuedDeviceCredential,
   type LanguageSettings,
   type MotionAction,
@@ -21,7 +30,16 @@ import {
   type OwnedApprovals,
   type RevokedDeviceCredential,
   type SavedTranscript,
+  type TimelineSource,
+  type UnifiedTimelineItem,
+  type UnifiedTimelineResponse,
+  type VoiceDraftTranscription,
   type VoiceRuntimeStatus,
+  type VoiceSpeechWavResult,
+  type WorkflowContinueRequest,
+  type WorkflowLaunchRequest,
+  type WorkflowRecentList,
+  type WorkflowSnapshot,
 } from '@coco/protocol';
 import { ApiError } from './errors';
 import type { ChatRequestOptions, CoCoClient } from './interfaces';
@@ -43,6 +61,11 @@ export class MockCoCoClient implements CoCoClient {
   private credentials: DeviceCredential[];
   private transcripts: Map<string, { title: string; created_at: number; updated_at: number; messages: Array<{ role: 'user' | 'assistant'; content: string }> }>;
   private approvalList: Approval[];
+  private activeProfileId = 'default-local';
+  private memoryItems: CompanionMemoryItem[];
+  private workflows: Map<string, WorkflowSnapshot>;
+  private workflowSeq = 1;
+  private ackedTimelineIds = new Set<string>();
 
   constructor() {
     const now = Math.floor(Date.now() / 1000);
@@ -163,6 +186,51 @@ export class MockCoCoClient implements CoCoClient {
         result_summary: null,
       },
     ];
+
+    this.memoryItems = [
+      {
+        memory_id: 'mem-mock-000001',
+        key: 'greeting_style',
+        category: 'preference',
+        summary: 'Prefers concise bilingual status updates.',
+        pinned: true,
+        updated_at: now - 300,
+      },
+    ];
+
+    const seedTaskId = 'wf-mock-001';
+    this.workflows = new Map([
+      [
+        seedTaskId,
+        {
+          schema_version: 1,
+          task: {
+            task_id: seedTaskId,
+            status: 'uncertain',
+            summary: 'workflow stopped; inspect tool outcomes before continuing',
+            updated_at: now - 60,
+            error_category: 'WORKFLOW_APPROVAL_REQUIRED',
+          },
+          model_calls: { used: 1, limit: 8, source: 'CHECKPOINT' },
+          requested_profile_id: 'default-local',
+          response_profile_id: 'default-local',
+          conversation_id: `workflow.${seedTaskId}`,
+          storage: 'PROCESS_LOCAL',
+          revision: 2,
+          plan: {
+            goal: 'Morning status check and greeting',
+            steps: [
+              { text: 'Summarize device telemetry', status: 'done' },
+              { text: 'Display happy greeting expression', status: 'todo' },
+            ],
+          },
+          completed_steps: 1,
+          total_steps: 2,
+          effects_confirmed: false,
+          automatic_replay: false,
+        },
+      ],
+    ]);
   }
 
   async health(): Promise<HealthInfo> {
@@ -596,6 +664,442 @@ export class MockCoCoClient implements CoCoClient {
       persisted: false,
       synth_enabled: false,
       tts_is_fake: true,
+    };
+  }
+
+  async aiProfiles(): Promise<AiProfileCatalog> {
+    const items = [
+      {
+        id: 'default-local',
+        label: 'Mock Fast Default',
+        model: 'mock-gpt-mini',
+        configured: true,
+        active: this.activeProfileId === 'default-local',
+        breaker_state: 'closed',
+      },
+      {
+        id: 'reasoning-pro',
+        label: 'Mock Reasoning Profile',
+        model: 'mock-reasoner-v1',
+        configured: true,
+        active: this.activeProfileId === 'reasoning-pro',
+        breaker_state: 'closed',
+      },
+    ];
+    return {
+      active_profile_id: this.activeProfileId,
+      fallback_order: ['default-local'],
+      profiles: items,
+    };
+  }
+
+  async selectAiProfile(profileId: string): Promise<AiProfileCatalog> {
+    if (!['default-local', 'reasoning-pro'].includes(profileId)) {
+      throw new ApiError(404, 'Unknown profile');
+    }
+    this.activeProfileId = profileId;
+    return this.aiProfiles();
+  }
+
+  async memories(
+    params: { category?: string; query?: string; limit?: number } = {},
+  ): Promise<CompanionMemoryList> {
+    const q = (params.query ?? '').trim().toLowerCase();
+    const filtered = this.memoryItems.filter((item) => {
+      if (params.category && item.category !== params.category) return false;
+      if (q && !`${item.key} ${item.summary}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return {
+      enabled: true,
+      voice_mode: 'off',
+      categories: ['profile', 'preference', 'fact', 'routine', 'note'],
+      max_entries: 128,
+      total_entries: this.memoryItems.length,
+      pinned_entries: this.memoryItems.filter((m) => m.pinned).length,
+      items: filtered.slice(0, params.limit ?? 50),
+    };
+  }
+
+  async upsertMemory(
+    req: CompanionMemoryUpsertRequest,
+  ): Promise<{ item: CompanionMemoryItem; created?: boolean }> {
+    const now = Math.floor(Date.now() / 1000);
+    const idx = this.memoryItems.findIndex((m) => m.key === req.key.trim());
+    const item: CompanionMemoryItem = {
+      memory_id:
+        idx >= 0
+          ? this.memoryItems[idx].memory_id
+          : `mem-mock-${String(now).slice(-4)}${String(this.memoryItems.length + 1).padStart(2, '0')}`,
+      key: req.key.trim(),
+      category: req.category,
+      summary: req.summary.trim(),
+      pinned: Boolean(req.pinned),
+      updated_at: now,
+    };
+    if (idx >= 0) {
+      this.memoryItems[idx] = item;
+      return { item, created: false };
+    }
+    this.memoryItems.unshift(item);
+    return { item, created: true };
+  }
+
+  async deleteMemory(
+    memoryId: string,
+  ): Promise<{ deleted: true; memory_id: string; key: string }> {
+    const existing = this.memoryItems.find((m) => m.memory_id === memoryId);
+    if (!existing) throw new ApiError(404, 'Memory item not found');
+    this.memoryItems = this.memoryItems.filter((m) => m.memory_id !== memoryId);
+    return { deleted: true, memory_id: existing.memory_id, key: existing.key };
+  }
+
+  async recentWorkflows(): Promise<WorkflowRecentList> {
+    return {
+      schema_version: 1,
+      scope: 'CURRENT_OWNER_RECENT',
+      tasks: Array.from(this.workflows.values()).map((wf) => ({
+        task_id: wf.task.task_id,
+        status: wf.task.status,
+        summary: wf.task.summary,
+        updated_at: wf.task.updated_at,
+      })),
+    };
+  }
+
+  async getWorkflow(taskId: string): Promise<WorkflowSnapshot> {
+    const found = this.workflows.get(taskId);
+    if (!found) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
+    return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
+  }
+
+  async launchWorkflow(req: WorkflowLaunchRequest): Promise<WorkflowSnapshot> {
+    const now = Math.floor(Date.now() / 1000);
+    const taskId = `wf-mock-${String(++this.workflowSeq).padStart(3, '0')}`;
+    const steps = req.steps.map((text, idx) => ({
+      text,
+      status: (idx === 0 ? 'done' : 'todo') as 'done' | 'todo',
+    }));
+    const allDone = steps.length === 1;
+    const snap: WorkflowSnapshot = {
+      schema_version: 1,
+      task: {
+        task_id: taskId,
+        status: allDone ? 'succeeded' : 'uncertain',
+        summary: allDone
+          ? '[Mock] Workflow completed.'
+          : '[Mock] Step 1 checkpointed; confirm remaining steps to continue.',
+        updated_at: now,
+      },
+      model_calls: {
+        used: 1,
+        limit: req.max_model_calls ?? 16,
+        source: 'CHECKPOINT',
+      },
+      requested_profile_id: req.model_profile_id ?? this.activeProfileId,
+      response_profile_id: req.model_profile_id ?? this.activeProfileId,
+      conversation_id: `workflow.${taskId}`,
+      storage: 'PROCESS_LOCAL',
+      revision: 1,
+      plan: {
+        goal: req.goal,
+        steps,
+      },
+      completed_steps: 1,
+      total_steps: steps.length,
+      effects_confirmed: false,
+      automatic_replay: false,
+      state: allDone ? 'SUCCEEDED' : 'UNCERTAIN',
+    };
+    this.workflows.set(taskId, snap);
+    return JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot;
+  }
+
+  async continueWorkflow(
+    taskId: string,
+    req: WorkflowContinueRequest,
+  ): Promise<WorkflowSnapshot> {
+    const parent = this.workflows.get(taskId);
+    if (!parent) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
+    if (parent.revision !== req.expected_revision) {
+      throw new ApiError(409, 'Workflow revision changed', 'WORKFLOW_CHANGED');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const childId = `wf-mock-${String(++this.workflowSeq).padStart(3, '0')}`;
+    const steps = req.steps.map((text) => ({ text, status: 'done' as const }));
+    const snap: WorkflowSnapshot = {
+      schema_version: 1,
+      task: {
+        task_id: childId,
+        status: 'succeeded',
+        summary: `[Mock] Continued from ${taskId} and finished ${steps.length} step(s).`,
+        updated_at: now,
+      },
+      model_calls: {
+        used: steps.length,
+        limit: req.max_model_calls ?? 16,
+        source: 'CHECKPOINT',
+      },
+      requested_profile_id: req.model_profile_id ?? parent.requested_profile_id,
+      response_profile_id: req.model_profile_id ?? parent.requested_profile_id,
+      conversation_id: `workflow.${childId}`,
+      storage: 'PROCESS_LOCAL',
+      revision: 1,
+      plan: {
+        goal: req.goal,
+        steps,
+      },
+      completed_steps: steps.length,
+      total_steps: steps.length,
+      effects_confirmed: false,
+      automatic_replay: false,
+      state: 'SUCCEEDED',
+    };
+    this.workflows.set(childId, snap);
+    return JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot;
+  }
+
+  async cancelWorkflow(taskId: string): Promise<WorkflowSnapshot> {
+    const found = this.workflows.get(taskId);
+    if (!found) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
+    found.task.status = 'cancelled';
+    found.task.summary = '[Mock] Cancelled by operator.';
+    found.state = 'CANCEL_REQUESTED';
+    found.cancellation_requested = true;
+    return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
+  }
+
+  async transcribePcm16Draft(pcm16Mono16k: Uint8Array): Promise<VoiceDraftTranscription> {
+    if (pcm16Mono16k.byteLength < 3200 || pcm16Mono16k.byteLength % 2 !== 0) {
+      throw new ApiError(422, 'Invalid PCM16 buffer', 'ASR_AUDIO_FORMAT');
+    }
+    return {
+      schema_version: 1,
+      mode: 'utterance',
+      text: '[Mock ASR Draft] Check robot status',
+      language: this.language === 'en-US' ? 'en-US' : 'zh-CN',
+      generation: this.languageGen,
+      received_bytes: pcm16Mono16k.byteLength,
+      duration_ms: Math.floor(pcm16Mono16k.byteLength / 32),
+    };
+  }
+
+  async fetchReplySpeechWav(
+    text: string,
+    language?: 'zh-CN' | 'en-US',
+  ): Promise<VoiceSpeechWavResult> {
+    if (!text.trim()) throw new ApiError(422, 'Empty speech text', 'TTS_INVALID_TEXT');
+    return {
+      byteLength: 4844,
+      language: language ?? this.language,
+      generation: this.languageGen,
+      validRiffHeader: true,
+    };
+  }
+
+  async deviceInteractionState(deviceId: string): Promise<DeviceInteractionState> {
+    const target = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!target) throw new ApiError(404, 'Unknown device');
+    return {
+      schema_version: 1,
+      generated_at: Math.floor(Date.now() / 1000),
+      device_id: deviceId,
+      mode: target.online ? 'SIMULATION' : 'OFFLINE',
+      online: target.online,
+      lease_status: target.lease_status ?? 'offline',
+      control_session_id: target.control_session_id ?? null,
+      connection_generation: target.connection_generation ?? null,
+      recommended_preset: 'greet',
+      auto_dispatched: false,
+      hardware_verification: target.hardware_verification ?? 'UNVERIFIED',
+      hardware_motion_verified: false,
+      motion_gate: {
+        dangerous_control_enabled: Boolean(target.dangerous_control_enabled),
+        dangerous_control_reason: target.dangerous_control_reason ?? 'MOCK_SIMULATION_MODE',
+        motion_fault: target.motion_fault ?? null,
+        motion_recovery_required: target.motion_recovery_required ?? null,
+        head_gesture_allowed: Boolean(target.online && target.dangerous_control_enabled),
+        head_blocked_reason: target.dangerous_control_enabled
+          ? null
+          : (target.dangerous_control_reason ?? 'MOCK_SIMULATION_MODE'),
+      },
+    };
+  }
+
+  async runInteractionPreset(
+    deviceId: string,
+    presetId: InteractionPresetId,
+    context: ControlContext,
+  ): Promise<InteractionExecutionResult> {
+    const target = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!target || !target.online) {
+      throw new ApiError(404, `Device ${deviceId} is offline`);
+    }
+    if (
+      context.control_session_id !== target.control_session_id ||
+      context.connection_generation !== target.connection_generation
+    ) {
+      throw new ApiError(409, 'Control context stale', 'CONTROL_CONTEXT_STALE');
+    }
+    const faceMap: Record<InteractionPresetId, 'happy' | 'normal' | 'sleep'> = {
+      greet: 'happy',
+      acknowledge: 'happy',
+      listening_focus: 'normal',
+      thinking_pose: 'normal',
+      calm_sleep: 'sleep',
+    };
+    await this.face(deviceId, faceMap[presetId]);
+    return {
+      schema_version: 1,
+      device_id: deviceId,
+      preset_id: presetId,
+      mode: 'SIMULATION',
+      degraded_face_only: !target.dangerous_control_enabled,
+      head_gesture_status: target.dangerous_control_enabled ? 'executed' : 'skipped_safety_gate',
+      head_gesture_skipped_reason: target.dangerous_control_enabled
+        ? null
+        : 'MOCK_SIMULATION_MODE',
+      aborted_reason: null,
+      steps: [
+        {
+          step: 'face',
+          command_id: 'mock-cmd-face',
+          action: `face.${faceMap[presetId]}`,
+          status: 'executed',
+          ok: true,
+          error_code: null,
+        },
+      ],
+      actuates_tracks: false,
+      hardware_motion_verified: false,
+    };
+  }
+
+  async deviceTimeline(
+    params: {
+      deviceId?: string | null;
+      source?: TimelineSource;
+      unacknowledgedOnly?: boolean;
+      limit?: number;
+    } = {},
+  ): Promise<UnifiedTimelineResponse> {
+    const now = Math.floor(Date.now() / 1000);
+    const rawItems: UnifiedTimelineItem[] = [
+      {
+        notification_id: 'tl-000000000000000000000001',
+        source: 'sentinel_alert',
+        device_id: 'mock-coco-02',
+        occurred_at: now - 180,
+        clock_source: 'sentinel',
+        severity: 'critical',
+        status: 'ACTIVE',
+        title: 'device_offline',
+        summary: 'Synthetic heartbeat lease expired on mock-coco-02.',
+        ephemeral: false,
+        acknowledged: this.ackedTimelineIds.has('tl-000000000000000000000001'),
+        acknowledged_at: this.ackedTimelineIds.has('tl-000000000000000000000001') ? now : null,
+        acknowledged_note: null,
+      },
+      {
+        notification_id: 'tl-000000000000000000000002',
+        source: 'device_pki',
+        device_id: 'mock-coco-01',
+        occurred_at: now - 900,
+        clock_source: 'pki_ledger',
+        severity: 'info',
+        status: 'ACTIVE',
+        title: 'X.509 Device Certificate Enrolled',
+        summary: 'Synthetic device certificate bound (expires in 75d).',
+        ephemeral: false,
+        acknowledged: this.ackedTimelineIds.has('tl-000000000000000000000002'),
+        acknowledged_at: this.ackedTimelineIds.has('tl-000000000000000000000002') ? now : null,
+        acknowledged_note: null,
+      },
+    ];
+    const filtered = rawItems.filter((item) => {
+      if (params.deviceId && item.device_id !== params.deviceId) return false;
+      if (params.source && item.source !== params.source) return false;
+      if (params.unacknowledgedOnly && item.acknowledged) return false;
+      return true;
+    });
+    return {
+      schema_version: 1,
+      generated_at: now,
+      device_id: params.deviceId ?? null,
+      ack_persistence: 'bounded_memory',
+      acknowledgment_grants_authority: false,
+      source_states: {
+        sentinel_alert: 'READY',
+        device_event: 'READY',
+        device_pki: 'READY',
+        ota_governance: 'READY',
+        live_registry: 'READY',
+      },
+      unacknowledged_count: rawItems.filter((i) => !i.acknowledged).length,
+      items: filtered.slice(0, params.limit ?? 50),
+    };
+  }
+
+  async acknowledgeTimeline(notificationIds: string[]): Promise<{
+    schema_version: 1;
+    ack_persistence: 'bounded_memory';
+    acknowledged_count: number;
+    acknowledgment_grants_authority: false;
+  }> {
+    notificationIds.forEach((id) => this.ackedTimelineIds.add(id));
+    return {
+      schema_version: 1,
+      ack_persistence: 'bounded_memory',
+      acknowledged_count: notificationIds.length,
+      acknowledgment_grants_authority: false,
+    };
+  }
+
+  async deviceOtaReadiness(
+    deviceId: string,
+    channel: 'stable' | 'candidate' | 'maintenance' = 'stable',
+  ): Promise<DeviceOtaReadinessSummary> {
+    const target = this.deviceList.find((d) => d.device_id === deviceId);
+    const online = Boolean(target?.online);
+    return {
+      schema_version: 1,
+      device_id: deviceId,
+      device_source: online ? 'SIMULATION' : 'OFFLINE',
+      channel,
+      verdict: 'BLOCKED',
+      blockers: online
+        ? ['SIMULATION_SESSION_NOT_PHYSICAL_TARGET']
+        : ['DEVICE_OFFLINE_OR_LEASE_EXPIRED'],
+      version_status: 'UP_TO_DATE',
+      observed_firmware: target?.firmware ?? null,
+      device_update_authorized: false,
+      auto_flash_enabled: false,
+      hardware_ab_verified: false,
+    };
+  }
+
+  async devicePkiCertificates(deviceId?: string): Promise<DevicePkiCertificateList> {
+    const now = Math.floor(Date.now() / 1000);
+    const all = [
+      {
+        serial_hex: '01ab00mockcert01',
+        device_id: 'mock-coco-01',
+        fingerprint_sha256: 'sha256:' + 'a'.repeat(64),
+        status: 'active' as const,
+        issued_at: now - 86400,
+        not_after: now + 86400 * 75,
+        expiring_soon: false,
+        seconds_until_expiry: 86400 * 75,
+        revoked_at: null,
+        revocation_reason: null,
+      },
+    ];
+    const filtered = deviceId ? all.filter((c) => c.device_id === deviceId) : all;
+    return {
+      schema_version: 1,
+      configured: true,
+      total: filtered.length,
+      certificates: filtered,
     };
   }
 }

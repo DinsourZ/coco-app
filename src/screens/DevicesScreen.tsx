@@ -13,7 +13,11 @@ import {
   readControlContext,
   type DeviceCredential,
   type DeviceInfo,
+  type DeviceOtaReadinessSummary,
+  type DevicePkiCertificateSummary,
+  type InteractionPresetId,
   type IssuedDeviceCredential,
+  type UnifiedTimelineItem,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
 import { useCoCo } from '../context/CoCoContext';
@@ -48,6 +52,51 @@ export function DevicesScreen() {
     deviceId: string;
   } | null>(null);
   const [credCopied, setCredCopied] = useState(false);
+
+  // Governance, OTA Readiness, PKI & Unified Timeline state
+  const [govOpen, setGovOpen] = useState(false);
+  const [govLoading, setGovLoading] = useState(false);
+  const [otaReadiness, setOtaReadiness] = useState<DeviceOtaReadinessSummary | null>(null);
+  const [pkiCerts, setPkiCerts] = useState<DevicePkiCertificateSummary[]>([]);
+  const [timelineItems, setTimelineItems] = useState<UnifiedTimelineItem[]>([]);
+  const [timelineUnread, setTimelineUnread] = useState(0);
+
+  const loadGovernance = useCallback(async () => {
+    if (!client) return;
+    if (mode === 'live' && !authStore.hasToken('console')) return;
+    setGovLoading(true);
+    try {
+      const [tl, pki, ota] = await Promise.all([
+        client.deviceTimeline({ deviceId: selectedDeviceId, limit: 25 }).catch(() => null),
+        client.devicePkiCertificates(selectedDeviceId ?? undefined).catch(() => null),
+        selectedDeviceId
+          ? client.deviceOtaReadiness(selectedDeviceId, 'stable').catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setTimelineItems(tl?.items ?? []);
+      setTimelineUnread(tl?.unacknowledged_count ?? 0);
+      setPkiCerts(pki?.certificates ?? []);
+      setOtaReadiness(ota);
+    } finally {
+      setGovLoading(false);
+    }
+  }, [client, mode, authStore, selectedDeviceId]);
+
+  useEffect(() => {
+    if (govOpen) {
+      void loadGovernance();
+    }
+  }, [govOpen, loadGovernance, authRevision, mode]);
+
+  const handleAckTimeline = async (notificationId: string) => {
+    if (!client) return;
+    try {
+      await client.acknowledgeTimeline([notificationId]);
+      await loadGovernance();
+    } catch (err) {
+      setActionError(operatorErrorMessage(err, 'Failed to acknowledge timeline item.'));
+    }
+  };
 
   const loadCredentials = useCallback(async () => {
     if (!client) return;
@@ -258,6 +307,34 @@ export function DevicesScreen() {
                 <Text style={styles.stopSmallBtnText}>STOP</Text>
               </Pressable>
             </View>
+
+            <View style={styles.actionRow}>
+              {(
+                [
+                  ['greet', 'Greet'],
+                  ['acknowledge', 'Ack'],
+                  ['listening_focus', 'Listen Pose'],
+                  ['thinking_pose', 'Think Pose'],
+                  ['calm_sleep', 'Sleep Pose'],
+                ] as ReadonlyArray<[InteractionPresetId, string]>
+              ).map(([presetId, label]) => (
+                <Pressable
+                  key={presetId}
+                  style={[
+                    styles.btn,
+                    (!device.online || !controlCtx) && styles.btnDisabled,
+                  ]}
+                  disabled={!device.online || !controlCtx || !client || Boolean(actionBusy)}
+                  onPress={() =>
+                    void sendSafeDeviceAction(device, `Preset ${label}`, () =>
+                      client!.runInteractionPreset(device.device_id, presetId, controlCtx!),
+                    )
+                  }
+                >
+                  <Text style={styles.btnText}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         );
       })}
@@ -374,6 +451,67 @@ export function DevicesScreen() {
           </View>
         ))
       )}
+
+      {/* Governance: OTA Readiness, PKI Certificates & Unified Device Timeline */}
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionTitle}>OTA, PKI &amp; Event Timeline</Text>
+        <Pressable
+          style={styles.refreshBtn}
+          onPress={() => setGovOpen((prev) => !prev)}
+        >
+          <Text style={styles.refreshBtnText}>{govOpen ? 'Hide' : 'Inspect'}</Text>
+        </Pressable>
+      </View>
+
+      {govOpen ? (
+        <View style={styles.card}>
+          {govLoading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+          {otaReadiness ? (
+            <Text style={styles.metaText}>
+              OTA ({otaReadiness.channel}): {otaReadiness.verdict} · source=
+              {otaReadiness.device_source} · blockers=
+              {otaReadiness.blockers.join(',') || 'none'} · autoFlash=false
+            </Text>
+          ) : (
+            <Text style={styles.mutedText}>OTA readiness unconfigured or no target selected.</Text>
+          )}
+
+          <Text style={styles.metaText}>
+            PKI Certificates: {pkiCerts.length} loaded
+            {pkiCerts[0]
+              ? ` (latest ${pkiCerts[0].status.toUpperCase()} serial=${pkiCerts[0].serial_hex.slice(0, 12)})`
+              : ''}
+          </Text>
+
+          <Text style={styles.deviceId}>
+            Unified Timeline (Unread: {timelineUnread} · Ack never clears faults)
+          </Text>
+          {timelineItems.length === 0 ? (
+            <Text style={styles.mutedText}>No cross-source timeline records.</Text>
+          ) : (
+            timelineItems.map((item) => (
+              <View key={item.notification_id} style={styles.rowBetween}>
+                <View style={styles.titleArea}>
+                  <Text style={styles.kvText}>
+                    [{item.source}] {item.title} ({item.status})
+                  </Text>
+                  <Text style={styles.metaText}>{item.summary}</Text>
+                </View>
+                {!item.acknowledged ? (
+                  <Pressable
+                    style={styles.refreshBtn}
+                    onPress={() => void handleAckTimeline(item.notification_id)}
+                  >
+                    <Text style={styles.refreshBtnText}>Ack</Text>
+                  </Pressable>
+                ) : (
+                  <StatusBadge label="ACKED" tone="neutral" />
+                )}
+              </View>
+            ))
+          )}
+        </View>
+      ) : null}
     </ScrollView>
   );
 }

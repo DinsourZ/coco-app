@@ -14,6 +14,9 @@ import {
 import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
+  type AiProfileSummary,
+  type CompanionMemoryItem,
+  type MemoryCategory,
   type SavedConversation,
   type ToolCallRecord,
 } from '@coco/protocol';
@@ -46,6 +49,17 @@ export function ChatScreen() {
   const [conversations, setConversations] = useState<SavedConversation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
+  const [profiles, setProfiles] = useState<AiProfileSummary[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
+  const [memories, setMemories] = useState<CompanionMemoryItem[]>([]);
+  const [memKey, setMemKey] = useState('');
+  const [memCategory, setMemCategory] = useState<MemoryCategory>('preference');
+  const [memSummary, setMemSummary] = useState('');
+  const [memLoading, setMemLoading] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
 
   // Reset conversation state when mode or auth identity changes.
@@ -61,7 +75,79 @@ export function ChatScreen() {
     setNotice(null);
     setConversations([]);
     setHistoryEnabled(null);
-  }, [mode, authRevision]);
+    setMemories([]);
+    setMemoryEnabled(null);
+    if (client && (mode === 'mock' || authStore.hasToken('console'))) {
+      void client
+        .aiProfiles()
+        .then((cat) => setProfiles(cat.profiles))
+        .catch(() => setProfiles([]));
+    } else {
+      setProfiles([]);
+    }
+  }, [mode, authRevision, client, authStore]);
+
+  const loadMemories = useCallback(async () => {
+    if (!client) return;
+    if (mode === 'live' && !authStore.hasToken('console')) {
+      setError('Console in-memory token is required to read companion memory.');
+      return;
+    }
+    setMemLoading(true);
+    try {
+      const list = await client.memories();
+      setMemoryEnabled(list.enabled);
+      setMemories(list.items);
+      setError(null);
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Failed to load companion memory.'));
+    } finally {
+      setMemLoading(false);
+    }
+  }, [client, mode, authStore]);
+
+  const handleSaveMemory = async () => {
+    if (!client || !memKey.trim() || !memSummary.trim()) return;
+    setMemLoading(true);
+    try {
+      await client.upsertMemory({
+        key: memKey.trim(),
+        category: memCategory,
+        summary: memSummary.trim(),
+        pinned: true,
+      });
+      setMemKey('');
+      setMemSummary('');
+      await loadMemories();
+      setNotice('Saved structured companion memory (injected strictly as data-only context).');
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Could not save companion memory.'));
+    } finally {
+      setMemLoading(false);
+    }
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    if (!client) return;
+    try {
+      await client.deleteMemory(memoryId);
+      setMemories((prev) => prev.filter((item) => item.memory_id !== memoryId));
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Could not delete companion memory item.'));
+    }
+  };
+
+  const handleFetchSpeechWav = async (text: string) => {
+    if (!client) return;
+    try {
+      const wav = await client.fetchReplySpeechWav(text);
+      setNotice(
+        `Validated reply WAV (${wav.byteLength} bytes, lang=${wav.language ?? 'auto'}, RIFF=${String(wav.validRiffHeader)}). Native speaker output remains TODO until expo-audio is linked.`,
+      );
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Reply speech WAV synthesis unavailable.'));
+    }
+  };
 
   const loadConversations = useCallback(async () => {
     if (!client) return;
@@ -147,6 +233,7 @@ export function ChatScreen() {
     try {
       const resp = await client.chat(trimmed, selectedDeviceId ?? undefined, conversationId, {
         requestId,
+        modelProfileId: selectedProfileId,
         signal: controller.signal,
       });
       setConversationId(resp.conversation_id);
@@ -224,16 +311,113 @@ export function ChatScreen() {
           <Text style={styles.toolbarBtnText}>New Chat</Text>
         </Pressable>
         <Pressable
+          style={styles.toolbarBtn}
+          onPress={() => {
+            const next = !memoryOpen;
+            setMemoryOpen(next);
+            if (next) void loadMemories();
+          }}
+        >
+          <Text style={styles.toolbarBtnText}>
+            {memoryOpen ? 'Close Memory' : 'Memory'}
+          </Text>
+        </Pressable>
+        <Pressable
           style={[styles.toolbarBtn, styles.todoBtn]}
           onPress={() =>
             setNotice(
-              'TODO (Phase 2): Mobile microphone voice input is not yet implemented. Use text chat or device-side voice.',
+              'PCM16 ASR client (/api/voice/transcribe) is wired; native hardware mic capture remains TODO until expo-audio is linked.',
             )
           }
         >
-          <Text style={styles.todoBtnText}>Voice (TODO)</Text>
+          <Text style={styles.todoBtnText}>Mic (TODO)</Text>
         </Pressable>
       </View>
+
+      {profiles.length > 0 ? (
+        <View style={styles.profileBar}>
+          <Pressable
+            style={[styles.profileChip, selectedProfileId === null && styles.profileChipActive]}
+            onPress={() => setSelectedProfileId(null)}
+          >
+            <Text style={styles.profileChipText}>Default Model</Text>
+          </Pressable>
+          {profiles.map((prof) => (
+            <Pressable
+              key={prof.id}
+              style={[styles.profileChip, selectedProfileId === prof.id && styles.profileChipActive]}
+              onPress={() => setSelectedProfileId(prof.id)}
+            >
+              <Text style={styles.profileChipText}>{prof.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {memoryOpen ? (
+        <View style={styles.historyBox}>
+          <View style={styles.historyHeader}>
+            <Text style={styles.historyTitle}>Companion Memory (Data-Only)</Text>
+            {memLoading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+          </View>
+          {memoryEnabled === false ? (
+            <Text style={styles.mutedText}>Companion memory DB is disabled on this server.</Text>
+          ) : (
+            <>
+              <View style={styles.memInputRow}>
+                <TextInput
+                  style={styles.memInputKey}
+                  value={memKey}
+                  onChangeText={setMemKey}
+                  placeholder="Key"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={64}
+                />
+                <TextInput
+                  style={styles.memInputSummary}
+                  value={memSummary}
+                  onChangeText={setMemSummary}
+                  placeholder="Preference or fact summary"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={280}
+                />
+                <Pressable style={styles.toolbarBtn} onPress={() => void handleSaveMemory()}>
+                  <Text style={styles.toolbarBtnText}>Save</Text>
+                </Pressable>
+              </View>
+              <View style={styles.profileBar}>
+                {(['preference', 'profile', 'fact', 'routine', 'note'] as const).map((cat) => (
+                  <Pressable
+                    key={cat}
+                    style={[styles.profileChip, memCategory === cat && styles.profileChipActive]}
+                    onPress={() => setMemCategory(cat)}
+                  >
+                    <Text style={styles.profileChipText}>{cat}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <ScrollView style={styles.historyList}>
+                {memories.map((m) => (
+                  <View key={m.memory_id} style={styles.historyRow}>
+                    <View style={styles.historySelect}>
+                      <Text style={styles.historyItemTitle}>
+                        [{m.category}] {m.key}
+                      </Text>
+                      <Text style={styles.mutedText}>{m.summary}</Text>
+                    </View>
+                    <Pressable
+                      style={styles.deleteBtn}
+                      onPress={() => void handleDeleteMemory(m.memory_id)}
+                    >
+                      <Text style={styles.deleteBtnText}>Delete</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            </>
+          )}
+        </View>
+      ) : null}
 
       {historyOpen ? (
         <View style={styles.historyBox}>
@@ -324,6 +508,14 @@ export function ChatScreen() {
             {item.toolCalls?.map((call, idx) => (
               <ToolCallCard key={`${item.id}-tc-${idx}`} call={call} />
             ))}
+            {item.role === 'assistant' ? (
+              <Pressable
+                style={styles.speechLink}
+                onPress={() => void handleFetchSpeechWav(item.content)}
+              >
+                <Text style={styles.speechLinkText}>Fetch Speech WAV</Text>
+              </Pressable>
+            ) : null}
           </View>
         )}
       />
@@ -387,6 +579,45 @@ const styles = StyleSheet.create({
   toolbarBtnText: { fontSize: 12, fontWeight: '700', color: colors.textPrimary },
   todoBtn: { backgroundColor: colors.warningSoft },
   todoBtnText: { fontSize: 12, fontWeight: '700', color: colors.warning },
+  profileBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 6,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  profileChip: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceAlt,
+  },
+  profileChipActive: { backgroundColor: colors.accentSoft },
+  profileChipText: { fontSize: 11, fontWeight: '700', color: colors.textPrimary },
+  memInputRow: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  memInputKey: {
+    width: 90,
+    minHeight: 36,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radii.sm,
+    paddingHorizontal: 8,
+    fontSize: 12,
+    color: colors.textPrimary,
+  },
+  memInputSummary: {
+    flex: 1,
+    minHeight: 36,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radii.sm,
+    paddingHorizontal: 8,
+    fontSize: 12,
+    color: colors.textPrimary,
+  },
+  speechLink: { alignSelf: 'flex-start', paddingTop: 4 },
+  speechLinkText: { fontSize: 11, fontWeight: '700', color: colors.accentDark },
   historyBox: {
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
