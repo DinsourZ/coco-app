@@ -53,6 +53,7 @@ import {
   type WorkflowRecentList,
   type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
+  validateReplyWav,
 } from '@coco/protocol';
 import { ApiError } from './errors';
 import type { ChatRequestOptions, CoCoClient } from './interfaces';
@@ -978,11 +979,19 @@ export class MockCoCoClient implements CoCoClient {
     language?: 'zh-CN' | 'en-US',
   ): Promise<VoiceSpeechWavResult> {
     if (!text.trim()) throw new ApiError(422, 'Empty speech text', 'TTS_INVALID_TEXT');
+    const audio = new Uint8Array(6444), header = new DataView(audio.buffer);
+    for (const [offset, text] of [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']] as const) {
+      for (let index = 0; index < text.length; index++) audio[offset + index] = text.charCodeAt(index);
+    }
+    header.setUint32(4, 6436, true); header.setUint32(16, 16, true); header.setUint16(20, 1, true);
+    header.setUint16(22, 1, true); header.setUint32(24, 16000, true); header.setUint32(28, 32000, true);
+    header.setUint16(32, 2, true); header.setUint16(34, 16, true); header.setUint32(40, 6400, true);
+    // Explicitly a short synthetic tone, not synthesized speech.
+    for (let index = 0; index < 3200; index++) header.setInt16(44 + index * 2, Math.round(Math.sin(index * 2 * Math.PI * 440 / 16000) * 1800), true);
     return {
-      byteLength: 4844,
+      ...validateReplyWav(audio),
       language: language ?? this.language,
       generation: this.languageGen,
-      validRiffHeader: true,
     };
   }
 

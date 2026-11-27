@@ -13,7 +13,8 @@ Native Android & iOS companion app for **CoCo OS**, built with **Expo React Nati
 - **Chat, Multi-Model Routing, Memory & Voice Drafts (`ChatScreen`)**:
   - Real `/api/chat` contract with per-turn AI model profile selection (`/api/ai/profiles`), per-request model-call allowance ceiling (`1..5`), in-flight cancellation (`POST /api/chat/requests/{id}/cancel`), and optional server-side conversation history.
   - Structured opt-in **Companion Memory** CRUD (`/api/memory`, data-only prompt context; never re-authorizes actions).
-  - Interactive **Progressive Voice Draft Drawer** exercising bounded single-shot & streaming PCM16 **Voice Draft ASR** (`/api/voice/transcribe`, `/api/voice/transcribe/sessions/*`) with live partial preview and composer insertion, plus RIFF-validated **WAV Reply Speech** (`/api/voice/speech`).
+  - Interactive **Progressive Voice Draft Drawer** exercising bounded single-shot & streaming PCM16 **Voice Draft ASR** (`/api/voice/transcribe`, `/api/voice/transcribe/sessions/*`) with live partial preview and composer insertion.
+  - **Native Reply Speech** plays validated PCM16 WAV segments via `expo-audio`, with explicit read/stop, per-segment progress, one audio owner and foreground/account/conversation cancellation. Private temporary WAV files are deleted after playback/cancellation; Mock Mode plays a clearly labeled sample tone. See [native reply audio](docs/NATIVE_REPLY_AUDIO.md).
 - **Bounded Multi-Step Workflows (`WorkflowsScreen`)**: Launch, inspect, cancel, and explicitly continue reviewed workflows (`/api/workflows*`) without automatic replay, plus live runtime slot telemetry (`/api/workflows/runtime`) and signed-cursor workflow history search (`/api/workflows/query`).
   - Live task detail now follows socket hints with foreground polling, shows saved answers, tool status and provider-reported Token coverage, and supports optional per-step review. Ambiguous launches can be looked up by their original request ID without reposting; newer optional features require the corresponding backend capability.
 - **Separation-of-Duties Approvals & Security Audit (`ApprovalsScreen`)**:
@@ -24,7 +25,7 @@ Native Android & iOS companion app for **CoCo OS**, built with **Expo React Nati
 - **Device Pairing (`PairingScreen`)**: Create/list/cancel one-time pairing tickets with expiry countdowns and native View-based plain-text QR code rendering (encodes only `pairing_code`, never auto-claims).
 - **Independent Emergency STOP (`EmergencyStopBar`)**: Globally mounted above navigation, calling `POST /api/devices/{id}/motion/stop` without `X-CoCo-Control-*` precondition headers, reporting genuine server outcomes, and reminding operators that software STOP never replaces physical `V+` / `OE` power cutoff.
 - **Foreground Device Alerts**: Opt-in cross-tab alert strip reads retained Sentinel warning/critical facts every 15 seconds while foregrounded. Expand to inspect active alerts or open a known device; unavailable storage/data stays explicit. Monitoring pauses in background and resets on account/backend changes, without phone-side persistence or control actions.
-- **Honest Hardware Boundaries**: Native OS microphone hardware capture (`mobile_voice_input`), native speaker playback (`mobile_audio_playback`), and APNs/FCM push notifications (`push_notifications`) remain explicitly marked `TODO` / `not_implemented` until native hardware bindings are approved.
+- **Honest Hardware Boundaries**: Native OS microphone capture (`mobile_voice_input`) and APNs/FCM push (`push_notifications`) remain `not_implemented`. Native reply playback is implemented in software with Expo-native bindings; real-phone listening, routing and interruption acceptance remain open.
 
 ## Quick Start
 

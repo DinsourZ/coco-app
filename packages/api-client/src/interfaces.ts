@@ -254,7 +254,7 @@ export interface CoCoClient {
 /**
  * Phase-2 unimplemented mobile capability placeholders.
  * Explicitly marked as `not_implemented` so UI and downstream agents never
- * misrepresent voice capture, audio playback, or push notifications as ready.
+ * misrepresent voice capture or push notifications as ready.
  */
 export interface UnimplementedCapabilityDescriptor {
   readonly capability: 'mobile_voice_input' | 'mobile_audio_playback' | 'push_notifications';
@@ -267,11 +267,6 @@ export const PHASE1_UNIMPLEMENTED_CAPABILITIES: readonly UnimplementedCapability
     capability: 'mobile_voice_input',
     status: 'not_implemented',
     todo: 'TODO(phase-2): Bind native microphone capture and streaming ASR transport once mobile audio permissions and backend mobile voice ingress are approved.',
-  },
-  {
-    capability: 'mobile_audio_playback',
-    status: 'not_implemented',
-    todo: 'TODO(phase-2): Implement native TTS/pack audio playback via expo-av / expo-audio with interruption handling.',
   },
   {
     capability: 'push_notifications',

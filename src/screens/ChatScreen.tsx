@@ -21,6 +21,8 @@ import {
   type ToolCallRecord,
 } from '@coco/protocol';
 import { ToolCallCard } from '../components/ToolCallCard';
+import { ReplySpeechButton } from '../components/ReplySpeechButton';
+import { stopReplySpeech } from '../audio/replySpeech';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
 
@@ -157,20 +159,9 @@ export function ChatScreen() {
     }
   };
 
-  const handleFetchSpeechWav = async (text: string) => {
-    if (!client) return;
-    try {
-      const wav = await client.fetchReplySpeechWav(text);
-      setNotice(
-        `Validated reply WAV (${wav.byteLength} bytes, lang=${wav.language ?? 'auto'}, RIFF=${String(wav.validRiffHeader)}). Native speaker output remains TODO until expo-audio is linked.`,
-      );
-    } catch (err) {
-      setError(operatorErrorMessage(err, 'Reply speech WAV synthesis unavailable.'));
-    }
-  };
-
   const handleOpenVoiceSession = async () => {
     if (!client || voiceBusy) return;
+    stopReplySpeech();
     setVoiceBusy(true);
     setError(null);
     try {
@@ -684,14 +675,7 @@ export function ChatScreen() {
             {item.toolCalls?.map((call, idx) => (
               <ToolCallCard key={`${item.id}-tc-${idx}`} call={call} />
             ))}
-            {item.role === 'assistant' ? (
-              <Pressable
-                style={styles.speechLink}
-                onPress={() => void handleFetchSpeechWav(item.content)}
-              >
-                <Text style={styles.speechLinkText}>Fetch Speech WAV</Text>
-              </Pressable>
-            ) : null}
+            {item.role === 'assistant' ? <ReplySpeechButton text={item.content} /> : null}
           </View>
         )}
       />
@@ -792,8 +776,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textPrimary,
   },
-  speechLink: { alignSelf: 'flex-start', paddingTop: 4 },
-  speechLinkText: { fontSize: 11, fontWeight: '700', color: colors.accentDark },
   historyBox: {
     backgroundColor: colors.surface,
     borderBottomWidth: 1,

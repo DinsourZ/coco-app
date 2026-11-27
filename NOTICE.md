@@ -19,7 +19,7 @@ CoCo OS (MIT License, Copyright (c) 2026 CoCo OS contributors).
 All runtime and development dependencies declared in `package.json` are
 installed from the public npm registry under permissive open-source licenses:
 
-- **Expo** (`expo`, `expo-asset`, `expo-clipboard`, `expo-status-bar`) — MIT License
+- **Expo** (`expo`, `expo-asset`, `expo-clipboard`, `expo-status-bar`, `expo-audio`, `expo-file-system`) — MIT License
 - **React & React Native** (`react`, `react-native`) — MIT License
 - **react-native-safe-area-context** — MIT License
 - **qrcode** — MIT License (Copyright (c) 2012 Ryan Day)

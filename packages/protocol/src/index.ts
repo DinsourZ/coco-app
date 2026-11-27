@@ -8,3 +8,4 @@ export * from './approvalResponses';
 export * from './deviceObservation';
 export * from './workflows';
 export * from './sentinelNotices';
+export * from './replyAudio';

@@ -9,6 +9,7 @@ import {
   SYNTHETIC_CONTROL_SESSION,
   SYNTHETIC_HTTPS_URL,
 } from './fixtures/synthetic';
+import { fixtureReplyAudio } from './fixtures/audio';
 
 describe('Phase-2 CoCo App product capabilities', () => {
   it('supports workflows, memory, AI profiles, voice draft/WAV, presets, timeline, OTA & PKI in Mock mode', async () => {
@@ -119,8 +120,7 @@ describe('Phase-2 CoCo App product capabilities', () => {
   });
 
   it('wires exact HTTP contracts for workflows, voice PCM/WAV, interaction presets, and timeline', async () => {
-    const riffWav = new Uint8Array(48);
-    riffWav.set([0x52, 0x49, 0x46, 0x46], 0); // "RIFF"
+    const riffWav = fixtureReplyAudio().audio;
 
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/api/chat')) {

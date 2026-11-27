@@ -12,6 +12,7 @@ import {
   readWorkflowCancellation,
   readRecentWorkflows,
   readSentinelNotices,
+  readReplyWav,
   validWorkflowTaskId,
   readWithdrawnApproval,
   validApprovalId,
@@ -705,6 +706,8 @@ export class HttpCoCoClient implements CoCoClient {
     language?: 'zh-CN' | 'en-US',
     signal?: AbortSignal,
   ): Promise<VoiceSpeechWavResult> {
+    if (!text.trim() || Array.from(text).length > 2000) return Promise.reject(new Error('Invalid speech text'));
+    const revision = this.auth.getRevision('console');
     return this.authFetch<VoiceSpeechWavResult>(
       'console',
       '/api/voice/speech',
@@ -719,24 +722,12 @@ export class HttpCoCoClient implements CoCoClient {
       },
       async (response) => {
         if (!response.ok) {
-          await parseJsonOrThrow(response);
+          void response.body?.cancel?.().catch(() => {});
+          throw new ApiError(response.status, 'Reply speech unavailable');
         }
-        const buf = new Uint8Array(await response.arrayBuffer());
-        const validRiffHeader =
-          buf.byteLength >= 44 &&
-          buf[0] === 0x52 &&
-          buf[1] === 0x49 &&
-          buf[2] === 0x46 &&
-          buf[3] === 0x46;
-        const langHeader = response.headers.get('X-CoCo-Language');
-        const genRaw = response.headers.get('X-CoCo-Voice-Generation');
-        const generation = genRaw && /^\d+$/.test(genRaw) ? Number(genRaw) : null;
-        return {
-          byteLength: buf.byteLength,
-          language: langHeader,
-          generation,
-          validRiffHeader,
-        };
+        const audio = await readReplyWav(response);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Reply speech scope changed');
+        return audio;
       },
     );
   }

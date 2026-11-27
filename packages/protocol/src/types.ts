@@ -450,7 +450,11 @@ export interface VoiceDraftTranscription {
 }
 
 export interface VoiceSpeechWavResult {
+  audio: Uint8Array;
   byteLength: number;
+  durationMs: number;
+  sampleRate: number;
+  channels: 1 | 2;
   language: string | null;
   generation: number | null;
   validRiffHeader: boolean;
