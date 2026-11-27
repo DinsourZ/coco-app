@@ -33,6 +33,7 @@ import type {
   SecurityPostureSummary,
   SentinelNoticeFeed,
   ServerNoticeReceipts,
+  StoreCoverageSummary,
   TimelineSource,
   UnifiedTimelineResponse,
   VoiceDraftSessionInfo,
@@ -242,6 +243,7 @@ export interface CoCoClient {
 
   // Read-only deployment security posture (console) & independent audit streams (audit)
   securityPosture(signal?: AbortSignal): Promise<SecurityPostureSummary>;
+  operationsBackupCoverage(signal?: AbortSignal): Promise<StoreCoverageSummary>;
   securityGovernanceLog(limit?: number, signal?: AbortSignal): Promise<SecurityGovernanceLog>;
   toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
   approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;

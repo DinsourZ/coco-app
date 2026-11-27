@@ -43,6 +43,10 @@ describe('Wave-3 CoCo App Security Posture, 3-Role Isolation, Approvals & Auto-L
     expect(posture.overall_posture).toBe('HARDENED');
     expect(posture.ota_governance.auto_flash_enabled).toBe(false);
 
+    const backupCov = await mock.operationsBackupCoverage();
+    expect(backupCov.verdict).toBe('COMPLETE');
+    expect(backupCov.covered_count).toBe(backupCov.configured_count);
+
     const logBefore = await mock.securityGovernanceLog(10);
     expect(logBefore.chain_valid).toBe(true);
     const initialCount = logBefore.retained_count;

@@ -36,6 +36,7 @@ import {
   type SecurityPostureSummary,
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
+  type StoreCoverageSummary,
   type TimelineSource,
   type UnifiedTimelineItem,
   type UnifiedTimelineResponse,
@@ -1379,6 +1380,63 @@ export class MockCoCoClient implements CoCoClient {
         timeline_ack_persistence: 'sqlite',
       },
       warnings: [],
+    };
+  }
+
+  async operationsBackupCoverage(): Promise<StoreCoverageSummary> {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      generated_at: now,
+      ops_configured: true,
+      verdict: 'COMPLETE',
+      last_snapshot: 'snapshot-20261127T080000Z-mock000000000001',
+      last_completed_at: now - 1200,
+      configured_count: 5,
+      covered_count: 5,
+      uncovered_stores: [],
+      stores: [
+        {
+          store_id: 'sentinel',
+          kind: 'sqlite',
+          configured: true,
+          present_on_disk: true,
+          covered_by_ops_backup: true,
+          ops_label: 'sentinel',
+        },
+        {
+          store_id: 'audit',
+          kind: 'sqlite',
+          configured: true,
+          present_on_disk: true,
+          covered_by_ops_backup: true,
+          ops_label: 'audit',
+        },
+        {
+          store_id: 'governance_audit',
+          kind: 'sqlite',
+          configured: true,
+          present_on_disk: true,
+          covered_by_ops_backup: true,
+          ops_label: 'governance_audit',
+        },
+        {
+          store_id: 'device_pki',
+          kind: 'sqlite',
+          configured: true,
+          present_on_disk: true,
+          covered_by_ops_backup: true,
+          ops_label: 'device_pki',
+        },
+        {
+          store_id: 'ota_releases',
+          kind: 'sqlite',
+          configured: true,
+          present_on_disk: true,
+          covered_by_ops_backup: true,
+          ops_label: 'ota_releases',
+        },
+      ],
     };
   }
 

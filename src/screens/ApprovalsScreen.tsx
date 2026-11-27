@@ -14,6 +14,7 @@ import type {
   OwnedApproval,
   SecurityGovernanceLog,
   SecurityPostureSummary,
+  StoreCoverageSummary,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
 import { useCoCo } from '../context/CoCoContext';
@@ -25,6 +26,7 @@ export function ApprovalsScreen() {
   const [owned, setOwned] = useState<OwnedApproval[]>([]);
   const [approverQueue, setApproverQueue] = useState<Approval[]>([]);
   const [posture, setPosture] = useState<SecurityPostureSummary | null>(null);
+  const [coverage, setCoverage] = useState<StoreCoverageSummary | null>(null);
   const [govLog, setGovLog] = useState<SecurityGovernanceLog | null>(null);
   const [toolAuditCount, setToolAuditCount] = useState<number | null>(null);
 
@@ -42,6 +44,7 @@ export function ApprovalsScreen() {
       setOwned([]);
       setApproverQueue([]);
       setPosture(null);
+      setCoverage(null);
       setGovLog(null);
       setToolAuditCount(null);
       return;
@@ -50,9 +53,10 @@ export function ApprovalsScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [ownedRes, postureRes, queueRes, govRes, toolsRes] = await Promise.all([
+      const [ownedRes, postureRes, covRes, queueRes, govRes, toolsRes] = await Promise.all([
         canReadConsole ? client.ownedApprovals() : Promise.resolve(null),
         canReadConsole ? client.securityPosture().catch(() => null) : Promise.resolve(null),
+        canReadConsole ? client.operationsBackupCoverage().catch(() => null) : Promise.resolve(null),
         canReadApprover ? client.approvals() : Promise.resolve(null),
         canReadAudit ? client.securityGovernanceLog(25) : Promise.resolve(null),
         canReadAudit ? client.toolAudit().catch((): AuditStreamRecord[] => []) : Promise.resolve(null),
@@ -60,6 +64,7 @@ export function ApprovalsScreen() {
 
       setOwned(ownedRes ? ownedRes.approvals : []);
       setPosture(postureRes);
+      setCoverage(covRes);
       setApproverQueue(queueRes ?? []);
       setGovLog(govRes);
       setToolAuditCount(toolsRes ? toolsRes.length : null);
@@ -277,6 +282,23 @@ export function ApprovalsScreen() {
             Security posture summary requires Console access on a Wave-3 CoCo OS backend.
           </Text>
         )}
+
+        {coverage ? (
+          <View style={styles.postureBox}>
+            <Text style={styles.label}>
+              Private Store Recovery Coverage: {coverage.verdict} ({coverage.covered_count}/
+              {coverage.configured_count} stores)
+            </Text>
+            {coverage.last_snapshot ? (
+              <Text style={styles.mutedText}>Latest Snapshot: {coverage.last_snapshot}</Text>
+            ) : null}
+            {coverage.uncovered_stores.length > 0 ? (
+              <Text style={styles.warningText}>
+                Unmapped Stores: {coverage.uncovered_stores.join(', ')}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {!canReadAudit ? (
           <Text style={styles.mutedText}>

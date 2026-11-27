@@ -717,3 +717,25 @@ export interface SecurityGovernanceLog {
 }
 
 export type AuditStreamRecord = Record<string, unknown>;
+
+export interface StoreCoverageItem {
+  store_id: string;
+  kind: 'sqlite' | 'private_file';
+  configured: boolean;
+  present_on_disk: boolean;
+  covered_by_ops_backup: boolean;
+  ops_label: string | null;
+}
+
+export interface StoreCoverageSummary {
+  schema_version: 1;
+  generated_at: number;
+  ops_configured: boolean;
+  verdict: 'COMPLETE' | 'PARTIAL' | 'OPS_UNCONFIGURED' | 'OPS_UNREADABLE';
+  last_snapshot: string | null;
+  last_completed_at: number | null;
+  configured_count: number;
+  covered_count: number;
+  uncovered_stores: string[];
+  stores: StoreCoverageItem[];
+}

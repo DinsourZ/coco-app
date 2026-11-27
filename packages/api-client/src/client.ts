@@ -45,6 +45,7 @@ import {
   type SecurityPostureSummary,
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
+  type StoreCoverageSummary,
   type TimelineSource,
   type UnifiedTimelineResponse,
   type VoiceDraftSessionInfo,
@@ -941,6 +942,14 @@ export class HttpCoCoClient implements CoCoClient {
     return this.authFetch<SecurityPostureSummary>(
       'console',
       '/api/operations/security-posture',
+      { signal },
+    );
+  }
+
+  operationsBackupCoverage(signal?: AbortSignal): Promise<StoreCoverageSummary> {
+    return this.authFetch<StoreCoverageSummary>(
+      'console',
+      '/api/operations/backup-coverage',
       { signal },
     );
   }

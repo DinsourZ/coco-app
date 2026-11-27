@@ -62,12 +62,30 @@ export function ChatScreen() {
   const [memSummary, setMemSummary] = useState('');
   const [memLoading, setMemLoading] = useState(false);
 
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceSessionId, setVoiceSessionId] = useState<string | null>(null);
+  const [voicePartial, setVoicePartial] = useState('');
+  const [voiceDraftText, setVoiceDraftText] = useState('');
+  const [voiceBytes, setVoiceBytes] = useState(0);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
+  const voiceSessionRef = useRef<string | null>(null);
+  voiceSessionRef.current = voiceSessionId;
 
   // Reset conversation state when mode or auth identity changes.
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    if (voiceSessionRef.current && client) {
+      const staleSid = voiceSessionRef.current;
+      voiceSessionRef.current = null;
+      void client.cancelVoiceDraftSession(staleSid).catch(() => {});
+    }
+    setVoiceSessionId(null);
+    setVoicePartial('');
+    setVoiceDraftText('');
+    setVoiceBytes(0);
     setMessages([]);
     setConversationId(undefined);
     setActiveRequestId(null);
@@ -149,6 +167,72 @@ export function ChatScreen() {
     } catch (err) {
       setError(operatorErrorMessage(err, 'Reply speech WAV synthesis unavailable.'));
     }
+  };
+
+  const handleOpenVoiceSession = async () => {
+    if (!client || voiceBusy) return;
+    setVoiceBusy(true);
+    setError(null);
+    try {
+      const sess = await client.openVoiceDraftSession();
+      setVoiceSessionId(sess.session_id);
+      setVoicePartial('');
+      setVoiceDraftText('');
+      setVoiceBytes(0);
+      setNotice(
+        `Opened progressive ASR draft session (${sess.language}, gen ${sess.generation}). Push PCM16 chunks, then finalize to review draft.`,
+      );
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Could not open progressive voice draft session.'));
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handlePushVoiceChunk = async () => {
+    if (!client || !voiceSessionId || voiceBusy) return;
+    setVoiceBusy(true);
+    setError(null);
+    try {
+      const chunk = new Uint8Array(3200);
+      const res = await client.pushVoiceDraftChunk(voiceSessionId, chunk);
+      setVoiceBytes(res.received_bytes);
+      if (res.partial_text) {
+        setVoicePartial(res.partial_text);
+      }
+    } catch (err) {
+      setVoiceSessionId(null);
+      setError(operatorErrorMessage(err, 'Progressive PCM16 chunk upload failed.'));
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleFinalizeVoiceSession = async () => {
+    if (!client || !voiceSessionId || voiceBusy) return;
+    setVoiceBusy(true);
+    setError(null);
+    try {
+      const sid = voiceSessionId;
+      setVoiceSessionId(null);
+      const finalDraft = await client.finalizeVoiceDraftSession(sid);
+      setVoicePartial('');
+      setVoiceDraftText(finalDraft.text);
+      setNotice('Voice draft ready. Review or edit before inserting into chat composer.');
+    } catch (err) {
+      setError(operatorErrorMessage(err, 'Could not finalize progressive voice draft.'));
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleCancelVoiceSession = async () => {
+    if (!client || !voiceSessionId) return;
+    const sid = voiceSessionId;
+    setVoiceSessionId(null);
+    setVoicePartial('');
+    setVoiceBytes(0);
+    await client.cancelVoiceDraftSession(sid).catch(() => {});
   };
 
   const loadConversations = useCallback(async () => {
@@ -327,16 +411,91 @@ export function ChatScreen() {
           </Text>
         </Pressable>
         <Pressable
-          style={[styles.toolbarBtn, styles.todoBtn]}
-          onPress={() =>
-            setNotice(
-              'PCM16 ASR client (/api/voice/transcribe) is wired; native hardware mic capture remains TODO until expo-audio is linked.',
-            )
-          }
+          style={[styles.toolbarBtn, voiceOpen && styles.profileChipActive]}
+          onPress={() => setVoiceOpen((prev) => !prev)}
         >
-          <Text style={styles.todoBtnText}>Mic (TODO)</Text>
+          <Text style={styles.toolbarBtnText}>
+            {voiceOpen ? 'Close Voice' : 'Voice Draft'}
+          </Text>
         </Pressable>
       </View>
+
+      {voiceOpen ? (
+        <View style={styles.historyBox}>
+          <View style={styles.historyHeader}>
+            <Text style={styles.historyTitle}>Progressive Voice Draft (Draft-Only)</Text>
+            {voiceBusy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+          </View>
+          <Text style={styles.mutedText}>
+            Native OS mic capture remains TODO (expo-audio). Exercise the live owner-scoped
+            /api/voice/transcribe/sessions pipeline below — drafts never auto-send chat or tools:
+          </Text>
+          <View style={styles.profileBar}>
+            {!voiceSessionId ? (
+              <Pressable
+                style={styles.toolbarBtn}
+                disabled={voiceBusy || sending}
+                onPress={() => void handleOpenVoiceSession()}
+              >
+                <Text style={styles.toolbarBtnText}>Start Session</Text>
+              </Pressable>
+            ) : (
+              <>
+                <Pressable
+                  style={styles.toolbarBtn}
+                  disabled={voiceBusy}
+                  onPress={() => void handlePushVoiceChunk()}
+                >
+                  <Text style={styles.toolbarBtnText}>+100ms PCM16 ({voiceBytes} B)</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.toolbarBtn}
+                  disabled={voiceBusy || voiceBytes < 3200}
+                  onPress={() => void handleFinalizeVoiceSession()}
+                >
+                  <Text style={styles.toolbarBtnText}>Finalize Draft</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.deleteBtn}
+                  disabled={voiceBusy}
+                  onPress={() => void handleCancelVoiceSession()}
+                >
+                  <Text style={styles.deleteBtnText}>Cancel</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+          {voicePartial ? (
+            <Text style={styles.mutedText}>Live Partial Preview: {voicePartial}</Text>
+          ) : null}
+          {voiceDraftText ? (
+            <View style={styles.memInputRow}>
+              <TextInput
+                style={styles.memInputSummary}
+                value={voiceDraftText}
+                onChangeText={setVoiceDraftText}
+                placeholder="Editable recognized draft"
+                placeholderTextColor={colors.textMuted}
+                maxLength={2000}
+              />
+              <Pressable
+                style={styles.toolbarBtn}
+                onPress={() => {
+                  if (voiceDraftText.trim()) {
+                    setInput(voiceDraftText.trim());
+                    setVoiceDraftText('');
+                  }
+                }}
+              >
+                <Text style={styles.toolbarBtnText}>Use Draft</Text>
+              </Pressable>
+              <Pressable style={styles.deleteBtn} onPress={() => setVoiceDraftText('')}>
+                <Text style={styles.deleteBtnText}>Discard</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {profiles.length > 0 ? (
         <View style={styles.profileBar}>
