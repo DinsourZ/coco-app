@@ -11,6 +11,7 @@ import {
   readWorkflowLaunch,
   readWorkflowCancellation,
   readRecentWorkflows,
+  readSentinelNotices,
   validWorkflowTaskId,
   readWithdrawnApproval,
   validApprovalId,
@@ -927,8 +928,15 @@ export class HttpCoCoClient implements CoCoClient {
   }
 
   sentinelNotifications(signal?: AbortSignal): Promise<SentinelNoticeFeed> {
-    return this.authFetch<SentinelNoticeFeed>('console', '/api/sentinel/v1/notifications', {
-      signal,
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/sentinel/v1/notifications', { signal }, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Device alerts unavailable');
+      }
+      const data = await readExactJson(response, 512 * 1024);
+      if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Device alert scope changed');
+      return readSentinelNotices(data);
     });
   }
 

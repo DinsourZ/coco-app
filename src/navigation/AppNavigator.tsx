@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { EmergencyStopBar } from '../components/EmergencyStopBar';
+import { DeviceAlertStrip } from '../components/DeviceAlertStrip';
+import { useCoCo } from '../context/CoCoContext';
 import { ApprovalsScreen } from '../screens/ApprovalsScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
@@ -23,11 +25,13 @@ const TABS: ReadonlyArray<{ id: AppTab; label: string }> = [
 
 export function AppNavigator() {
   const [activeTab, setActiveTab] = useState<AppTab>('chat');
+  const { setSelectedDeviceId } = useCoCo();
 
   return (
     <View style={styles.root}>
       <ConnectionBanner />
       <EmergencyStopBar />
+      <DeviceAlertStrip onOpenDevice={deviceId => { setSelectedDeviceId(deviceId); setActiveTab('devices'); }} />
 
       <View style={styles.body}>
         {activeTab === 'chat' ? <ChatScreen /> : null}

@@ -73,3 +73,17 @@ and offers `GET /api/workflows/requests/{request_id}` without resubmission. This
 lookup requires backend request-identity support; unavailable/evicted history
 cannot prove no effect. The pending correlation remains in page memory only;
 no bearer, draft or request intent is persisted on the phone.
+
+## Foreground device alerts
+
+The global, opt-in alert strip uses the existing Console-authenticated
+`GET /api/sentinel/v1/notifications` feed. One read at a time, a 10-second local
+deadline and a 15-second refresh delay bound foreground work. Backgrounding,
+pausing monitoring, changing backend/account and unmounting abort the read and
+discard late data. It introduces no new server store or device command.
+
+The displayed count is active facts in the bounded retained feed, independent
+of read/acknowledgment receipts. Critical facts sort before warnings; resolved
+facts are excluded. Expand to inspect up to 20 facts and open a currently known
+device. NO_STORAGE and failed reads never become a healthy zero count. This is
+an in-app foreground view; APNs/FCM delivery remains a separate capability.
