@@ -57,6 +57,22 @@ export class InMemoryAuthStore {
     this.notify();
   }
 
+  /**
+   * Apply mobile background auto-lock policy.
+   * Clears volatile RAM tokens only on genuine `'background'` transition (not
+   * transient iOS `'inactive'` system overlays) when `clearOnBackground` is true.
+   */
+  handleAppStateChange(nextState: string, clearOnBackground: boolean): boolean {
+    if (!clearOnBackground || nextState !== 'background') {
+      return false;
+    }
+    if (!this.tokens.console && !this.tokens.approver && !this.tokens.audit) {
+      return false;
+    }
+    this.clearAll();
+    return true;
+  }
+
   getRevision(role?: AccessRole): number {
     return role ? this.roleRevisions[role] : this.revision;
   }

@@ -12,6 +12,7 @@ import {
   type AccessRole,
   type AiProfileCatalog,
   type Approval,
+  type AuditStreamRecord,
   type CanceledDevicePairingTicket,
   type ChatCancellation,
   type ChatResponse,
@@ -40,6 +41,8 @@ import {
   type RevokedDeviceCredential,
   type SavedConversation,
   type SavedTranscript,
+  type SecurityGovernanceLog,
+  type SecurityPostureSummary,
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type TimelineSource,
@@ -931,6 +934,50 @@ export class HttpCoCoClient implements CoCoClient {
     return this.authFetch('console', '/api/sentinel/v1/notifications/receipts', {
       method: 'DELETE',
       signal,
+    });
+  }
+
+  securityPosture(signal?: AbortSignal): Promise<SecurityPostureSummary> {
+    return this.authFetch<SecurityPostureSummary>(
+      'console',
+      '/api/operations/security-posture',
+      { signal },
+    );
+  }
+
+  securityGovernanceLog(
+    limit = 100,
+    signal?: AbortSignal,
+  ): Promise<SecurityGovernanceLog> {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.authFetch<SecurityGovernanceLog>(
+      'audit',
+      `/api/tools/security-log?limit=${bounded}`,
+      { signal },
+    );
+  }
+
+  toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]> {
+    return this.authFetch<AuditStreamRecord[]>('audit', '/api/tools/audit', { signal }).then(
+      (rows) => {
+        if (!Array.isArray(rows)) {
+          throw new ApiError(502, 'Invalid tool audit response');
+        }
+        return rows;
+      },
+    );
+  }
+
+  approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]> {
+    return this.authFetch<AuditStreamRecord[]>(
+      'audit',
+      '/api/tools/approval-log',
+      { signal },
+    ).then((rows) => {
+      if (!Array.isArray(rows)) {
+        throw new ApiError(502, 'Invalid approval audit response');
+      }
+      return rows;
     });
   }
 }

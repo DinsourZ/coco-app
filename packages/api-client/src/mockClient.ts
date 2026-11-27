@@ -2,6 +2,7 @@ import {
   isValidDeviceId,
   type AiProfileCatalog,
   type Approval,
+  type AuditStreamRecord,
   type CanceledDevicePairingTicket,
   type ChatCancellation,
   type ChatResponse,
@@ -31,6 +32,8 @@ import {
   type OwnedApprovals,
   type RevokedDeviceCredential,
   type SavedTranscript,
+  type SecurityGovernanceLog,
+  type SecurityPostureSummary,
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type TimelineSource,
@@ -76,6 +79,21 @@ export class MockCoCoClient implements CoCoClient {
   private ackedTimelineIds = new Set<string>();
   private syncedNoticeReceiptKeys: string[] = [];
   private draftSessions = new Map<string, { bytes: number; chunks: number; lang: 'zh-CN' | 'en-US'; gen: number }>();
+  private governanceEvents: SecurityGovernanceLog['events'] = [
+    {
+      seq: 1,
+      occurred_at: Math.floor(Date.now() / 1000) - 900,
+      action: 'device_pki.issue',
+      outcome: 'succeeded',
+      actor_role: 'console',
+      actor_subject: 'sub_mockops1',
+      actor_fingerprint: 'sha256:0000mockconsole1',
+      target_id: 'mock-coco-01',
+      details: { serial_hex: '01ab0000mock0001', csr_pem: '[REDACTED]' },
+      prev_hash: '0'.repeat(64),
+      entry_hash: 'a'.repeat(64),
+    },
+  ];
 
   constructor() {
     const now = Math.floor(Date.now() / 1000);
@@ -535,6 +553,21 @@ export class MockCoCoClient implements CoCoClient {
       revoked_at: null,
     };
     this.credentials = [updated, ...this.credentials.filter((c) => c.device_id !== deviceId)];
+    const prev = this.governanceEvents[this.governanceEvents.length - 1];
+    const nextSeq = (prev?.seq ?? 0) + 1;
+    this.governanceEvents.push({
+      seq: nextSeq,
+      occurred_at: now,
+      action: 'device_credential.rotate',
+      outcome: 'succeeded',
+      actor_role: 'console',
+      actor_subject: 'sub_mockops1',
+      actor_fingerprint: 'sha256:0000mockconsole1',
+      target_id: deviceId,
+      details: { version: nextVersion, disconnected: true },
+      prev_hash: prev ? prev.entry_hash : '0'.repeat(64),
+      entry_hash: String(nextSeq).padStart(64, 'b'),
+    });
     return {
       token: `mock-rotated-device-token-v${nextVersion}-synthetic`,
       credential: updated,
@@ -1305,5 +1338,82 @@ export class MockCoCoClient implements CoCoClient {
       persistence: 'bounded_memory',
       cleared: true,
     };
+  }
+
+  async securityPosture(): Promise<SecurityPostureSummary> {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      generated_at: now,
+      overall_posture: 'HARDENED',
+      operator_auth: {
+        mode: 'managed_identities',
+        all_roles_configured: true,
+        invalid_roles: [],
+      },
+      device_trust: {
+        credential_mode: 'per_device',
+        mtls_required: true,
+        pki_enrolled_required: true,
+        pki_ready: true,
+      },
+      ota_governance: {
+        catalog_configured: true,
+        trusted_signing_keys_configured: true,
+        auto_flash_enabled: false,
+      },
+      runtime_protections: {
+        single_process_control_owner_safe: true,
+        file_sandbox_enforced: true,
+        ssrf_guard_enforced: true,
+        http_security_headers_enabled: true,
+        governance_mutation_rate_limit_per_min: 30,
+        receipt_mutation_rate_limit_per_min: 60,
+      },
+      audit_and_persistence: {
+        audit_mode: 'sqlite',
+        governance_chain_mode: 'sqlite',
+        governance_chain_valid: true,
+        approval_persistence: 'sqlite',
+        task_journal_persistence: 'sqlite',
+        timeline_ack_persistence: 'sqlite',
+      },
+      warnings: [],
+    };
+  }
+
+  async securityGovernanceLog(limit = 100): Promise<SecurityGovernanceLog> {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return {
+      schema_version: 1,
+      persistence: 'bounded_memory',
+      chain_valid: true,
+      retained_count: this.governanceEvents.length,
+      events: this.governanceEvents.slice(-bounded).map((e) => ({ ...e })),
+    };
+  }
+
+  async toolAudit(): Promise<AuditStreamRecord[]> {
+    const now = Math.floor(Date.now() / 1000);
+    return [
+      {
+        audit_id: 'mock-tool-aud-001',
+        timestamp: now - 180,
+        tool: 'device.beep',
+        category: 'safe',
+        decision: 'executed',
+        result_summary: 'Synthetic beep ok',
+      },
+    ];
+  }
+
+  async approvalAudit(): Promise<AuditStreamRecord[]> {
+    return this.approvalList.map((a) => ({
+      approval_id: a.approval_id,
+      tool: a.tool,
+      decision: a.status,
+      timestamp: a.created_at,
+      request_reason: a.reason,
+    }));
   }
 }

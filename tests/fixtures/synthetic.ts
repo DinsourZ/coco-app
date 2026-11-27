@@ -5,6 +5,7 @@ import type { DeviceInfo, HealthInfo } from '@coco/protocol';
 export const SYNTHETIC_HTTPS_URL = 'https://coco.example.invalid';
 export const SYNTHETIC_CONSOLE_TOKEN = 'synthetic-console-token-not-real';
 export const SYNTHETIC_APPROVER_TOKEN = 'synthetic-approver-token-not-real';
+export const SYNTHETIC_AUDIT_TOKEN = 'synthetic-audit-token-not-real';
 export const SYNTHETIC_CONTROL_SESSION = '0123456789abcdef0123456789abcdef';
 
 export const SYNTHETIC_HEALTH: HealthInfo = {

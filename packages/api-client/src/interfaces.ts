@@ -1,6 +1,7 @@
 import type {
   AiProfileCatalog,
   Approval,
+  AuditStreamRecord,
   CanceledDevicePairingTicket,
   ChatCancellation,
   ChatResponse,
@@ -28,6 +29,8 @@ import type {
   OwnedApprovals,
   RevokedDeviceCredential,
   SavedTranscript,
+  SecurityGovernanceLog,
+  SecurityPostureSummary,
   SentinelNoticeFeed,
   ServerNoticeReceipts,
   TimelineSource,
@@ -236,6 +239,12 @@ export interface CoCoClient {
   clearSentinelNoticeReceipts(
     signal?: AbortSignal,
   ): Promise<{ schema_version: 1; owner: string; persistence: string; cleared: true }>;
+
+  // Read-only deployment security posture (console) & independent audit streams (audit)
+  securityPosture(signal?: AbortSignal): Promise<SecurityPostureSummary>;
+  securityGovernanceLog(limit?: number, signal?: AbortSignal): Promise<SecurityGovernanceLog>;
+  toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
+  approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
 }
 
 /**

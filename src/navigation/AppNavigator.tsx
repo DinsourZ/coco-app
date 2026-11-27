@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { EmergencyStopBar } from '../components/EmergencyStopBar';
+import { ApprovalsScreen } from '../screens/ApprovalsScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
 import { PairingScreen } from '../screens/PairingScreen';
@@ -9,11 +10,12 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { WorkflowsScreen } from '../screens/WorkflowsScreen';
 import { colors, MIN_TOUCH_TARGET, spacing } from '../theme/tokens';
 
-export type AppTab = 'chat' | 'workflows' | 'devices' | 'pairing' | 'settings';
+export type AppTab = 'chat' | 'workflows' | 'approvals' | 'devices' | 'pairing' | 'settings';
 
 const TABS: ReadonlyArray<{ id: AppTab; label: string }> = [
   { id: 'chat', label: 'Chat' },
   { id: 'workflows', label: 'Workflows' },
+  { id: 'approvals', label: 'Approvals' },
   { id: 'devices', label: 'Devices' },
   { id: 'pairing', label: 'Pairing' },
   { id: 'settings', label: 'Settings' },
@@ -30,6 +32,7 @@ export function AppNavigator() {
       <View style={styles.body}>
         {activeTab === 'chat' ? <ChatScreen /> : null}
         {activeTab === 'workflows' ? <WorkflowsScreen /> : null}
+        {activeTab === 'approvals' ? <ApprovalsScreen /> : null}
         {activeTab === 'devices' ? <DevicesScreen /> : null}
         {activeTab === 'pairing' ? <PairingScreen /> : null}
         {activeTab === 'settings' ? <SettingsScreen /> : null}

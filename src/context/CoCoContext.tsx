@@ -57,6 +57,8 @@ export interface CoCoContextValue {
   triggerEmergencyStop: (deviceId?: string) => Promise<StopOutcome>;
   workflowSocketRevision: number;
   isForeground: boolean;
+  clearTokensOnBackground: boolean;
+  setClearTokensOnBackground: (enabled: boolean) => void;
 }
 
 const CoCoContext = createContext<CoCoContextValue | null>(null);
@@ -96,6 +98,9 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
   const [lastStopOutcome, setLastStopOutcome] = useState<StopOutcome | null>(null);
   const [workflowSocketRevision, setWorkflowSocketRevision] = useState(0);
   const [isForeground, setIsForeground] = useState<boolean>(AppState.currentState === 'active');
+  const [clearTokensOnBackground, setClearTokensOnBackground] = useState<boolean>(true);
+  const clearTokensOnBackgroundRef = useRef<boolean>(clearTokensOnBackground);
+  clearTokensOnBackgroundRef.current = clearTokensOnBackground;
 
   useEffect(() => {
     const unsubscribe = authStore.subscribe(() => {
@@ -107,9 +112,10 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       setIsForeground(nextState === 'active');
+      authStore.handleAppStateChange(nextState, clearTokensOnBackgroundRef.current);
     });
     return () => sub.remove();
-  }, []);
+  }, [authStore]);
 
   const { client, configError } = useMemo<{
     client: CoCoClient | null;
@@ -352,6 +358,8 @@ export function CoCoProvider({ children }: { children: React.ReactNode }) {
     triggerEmergencyStop,
     workflowSocketRevision,
     isForeground,
+    clearTokensOnBackground,
+    setClearTokensOnBackground,
   };
 
   return <CoCoContext.Provider value={value}>{children}</CoCoContext.Provider>;

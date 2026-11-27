@@ -41,11 +41,14 @@ export function SettingsScreen() {
     checkingHealth,
     refreshHealth,
     socketStatus,
+    clearTokensOnBackground,
+    setClearTokensOnBackground,
   } = useCoCo();
 
   const [urlDraft, setUrlDraft] = useState(backendUrl);
   const [consoleTokenDraft, setConsoleTokenDraft] = useState('');
   const [approverTokenDraft, setApproverTokenDraft] = useState('');
+  const [auditTokenDraft, setAuditTokenDraft] = useState('');
   const [langSettings, setLangSettings] = useState<LanguageSettings | null>(null);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeStatus | null>(null);
   const [operatorIdentity, setOperatorIdentity] = useState<OperatorIdentityInfo | null>(null);
@@ -94,6 +97,10 @@ export function SettingsScreen() {
     if (approverTokenDraft.trim()) {
       setRoleToken('approver', approverTokenDraft.trim());
       setApproverTokenDraft('');
+    }
+    if (auditTokenDraft.trim()) {
+      setRoleToken('audit', auditTokenDraft.trim());
+      setAuditTokenDraft('');
     }
     setStatusNotice('Updated in-memory role tokens (RAM only; never persisted).');
   };
@@ -191,6 +198,10 @@ export function SettingsScreen() {
             label={`Approver: ${authStore.hasToken('approver') ? 'SET' : 'UNSET'}`}
             tone={authStore.hasToken('approver') ? 'success' : 'neutral'}
           />
+          <StatusBadge
+            label={`Audit: ${authStore.hasToken('audit') ? 'SET' : 'UNSET'}`}
+            tone={authStore.hasToken('audit') ? 'success' : 'neutral'}
+          />
         </View>
         <TextInput
           style={styles.input}
@@ -212,6 +223,28 @@ export function SettingsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
         />
+        <TextInput
+          style={styles.input}
+          value={auditTokenDraft}
+          onChangeText={setAuditTokenDraft}
+          placeholder="Audit Bearer Token (optional, read-only audit role)"
+          placeholderTextColor={colors.textMuted}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <View style={styles.rowBetween}>
+          <View style={styles.flexOne}>
+            <Text style={styles.label}>Auto-Lock RAM Tokens on Background</Text>
+            <Text style={styles.mutedText}>
+              Wipe all volatile bearer tokens immediately when the app enters background.
+            </Text>
+          </View>
+          <Switch
+            value={clearTokensOnBackground}
+            onValueChange={setClearTokensOnBackground}
+          />
+        </View>
         <View style={styles.row}>
           <Pressable style={styles.btnPrimary} onPress={handleApplyTokens}>
             <Text style={styles.btnPrimaryText}>Apply to RAM</Text>

@@ -652,3 +652,68 @@ export interface ServerNoticeReceipts {
   keys: string[];
   acknowledgment_grants_authority: false;
 }
+
+// ---- Security Posture & Hash-Chained Governance Audit Contracts ----
+
+export interface SecurityPostureSummary {
+  schema_version: 1;
+  generated_at: number;
+  overall_posture: 'HARDENED' | 'BASELINE' | 'DEGRADED';
+  operator_auth: {
+    mode: 'managed_identities' | 'role_tokens';
+    all_roles_configured: boolean;
+    invalid_roles: string[];
+  };
+  device_trust: {
+    credential_mode: 'per_device' | 'shared_token' | 'unavailable';
+    mtls_required: boolean;
+    pki_enrolled_required: boolean;
+    pki_ready: boolean;
+  };
+  ota_governance: {
+    catalog_configured: boolean;
+    trusted_signing_keys_configured: boolean;
+    auto_flash_enabled: false;
+  };
+  runtime_protections: {
+    single_process_control_owner_safe: boolean;
+    file_sandbox_enforced: boolean;
+    ssrf_guard_enforced: boolean;
+    http_security_headers_enabled: boolean;
+    governance_mutation_rate_limit_per_min: number;
+    receipt_mutation_rate_limit_per_min: number;
+  };
+  audit_and_persistence: {
+    audit_mode: 'sqlite' | 'bounded_memory' | 'unavailable';
+    governance_chain_mode: 'sqlite' | 'bounded_memory';
+    governance_chain_valid: boolean;
+    approval_persistence: 'sqlite' | 'bounded_memory';
+    task_journal_persistence: 'sqlite' | 'bounded_memory';
+    timeline_ack_persistence: 'sqlite' | 'bounded_memory';
+  };
+  warnings: string[];
+}
+
+export interface GovernanceAuditEvent {
+  seq: number;
+  occurred_at: number;
+  action: string;
+  outcome: string;
+  actor_role: string;
+  actor_subject: string | null;
+  actor_fingerprint: string | null;
+  target_id: string;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface SecurityGovernanceLog {
+  schema_version: 1;
+  persistence: 'sqlite' | 'bounded_memory';
+  chain_valid: boolean;
+  retained_count: number;
+  events: GovernanceAuditEvent[];
+}
+
+export type AuditStreamRecord = Record<string, unknown>;
