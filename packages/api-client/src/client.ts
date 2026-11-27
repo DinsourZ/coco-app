@@ -13,6 +13,7 @@ import {
   readRecentWorkflows,
   readSentinelNotices,
   readReplyWav,
+  readAiTurnUsage,
   validWorkflowTaskId,
   readWithdrawnApproval,
   validApprovalId,
@@ -249,6 +250,7 @@ export class HttpCoCoClient implements CoCoClient {
     if (options.requestId !== undefined && !validChatRequestId(options.requestId)) {
       return Promise.reject(new Error('Invalid chat request identity'));
     }
+    const revision = this.auth.getRevision('console');
     return this.authFetch<ChatResponse>('console', '/api/chat', {
       method: 'POST',
       signal: options.signal,
@@ -261,6 +263,9 @@ export class HttpCoCoClient implements CoCoClient {
         ...(options.maxModelCalls !== undefined ? { max_model_calls: options.maxModelCalls } : {}),
         ...(conversationId ? { conversation_id: conversationId, remember: true } : {}),
       }),
+    }).then(response => {
+      if (options.signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Chat request scope changed');
+      return { ...response, ai_usage: readAiTurnUsage(response.ai_usage) };
     });
   }
 

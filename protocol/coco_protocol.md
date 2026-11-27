@@ -87,3 +87,16 @@ of read/acknowledgment receipts. Critical facts sort before warnings; resolved
 facts are excluded. Expand to inspect up to 20 facts and open a currently known
 device. NO_STORAGE and failed reads never become a healthy zero count. This is
 an in-app foreground view; APNs/FCM delivery remains a separate capability.
+
+## Per-turn Chat usage
+
+Live Chat renders optional `ai_usage` (`provider_reported`, `turn_responses`)
+using the existing `AiTurnUsage` contract. It validates bounded profile IDs,
+safe nonnegative counters, profile/aggregate sums and coverage. Missing or
+inconsistent accounting is unavailable, without failing an otherwise valid
+answer. A reported zero remains zero; unreported Token totals remain null.
+Saturated counts are shown as partial lower bounds. These are provider reports,
+not an invoice or a guarantee that failed/internal retries were accounted for.
+Saved transcript text does not acquire invented historical Token counts.
+Credential changes/local cancellation invalidate late replies and accounting;
+an earlier request cannot clear a newer Chat request's local ownership.

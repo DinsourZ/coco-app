@@ -14,6 +14,7 @@ import {
 import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
+  type AiTurnUsage,
   type AiProfileSummary,
   type CompanionMemoryItem,
   type MemoryCategory,
@@ -22,6 +23,7 @@ import {
 } from '@coco/protocol';
 import { ToolCallCard } from '../components/ToolCallCard';
 import { ReplySpeechButton } from '../components/ReplySpeechButton';
+import { AiUsageReadout } from '../components/AiUsageReadout';
 import { stopReplySpeech } from '../audio/replySpeech';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
@@ -33,6 +35,8 @@ interface ChatMessageItem {
   toolCalls?: ToolCallRecord[];
   backend?: string;
   modelCalls?: { used: number; limit: number } | null;
+  aiUsage?: AiTurnUsage | null;
+  profileId?: string | null;
 }
 
 export function ChatScreen() {
@@ -72,6 +76,11 @@ export function ChatScreen() {
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const mounted = useRef(true), clientRef = useRef(client); clientRef.current = client;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; abortRef.current?.abort(); };
+  }, []);
   const voiceSessionRef = useRef<string | null>(null);
   voiceSessionRef.current = voiceSessionId;
 
@@ -283,7 +292,7 @@ export function ChatScreen() {
 
   const handleSend = async () => {
     const trimmed = input.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || abortRef.current || !mounted.current || authStore.getRevision() !== authRevision) return;
     if (!client) {
       setError('Configure a valid HTTPS backend URL in Settings or switch to Mock Mode.');
       return;
@@ -295,6 +304,9 @@ export function ChatScreen() {
 
     const requestId = generateChatRequestId();
     const controller = new AbortController();
+    const revision = authStore.getRevision(), source = client;
+    const current = () => mounted.current && abortRef.current === controller
+      && authStore.getRevision() === revision && clientRef.current === source;
     abortRef.current = controller;
     setActiveRequestId(requestId);
     setSending(true);
@@ -314,6 +326,7 @@ export function ChatScreen() {
         maxModelCalls,
         signal: controller.signal,
       });
+      if (!current() || controller.signal.aborted) return;
       setConversationId(resp.conversation_id);
       setMessages((prev) => [
         ...prev,
@@ -324,9 +337,13 @@ export function ChatScreen() {
           toolCalls: resp.tool_calls,
           backend: resp.ai_backend,
           modelCalls: resp.model_calls ?? null,
+          aiUsage: resp.ai_usage ?? null,
+          profileId: typeof resp.ai_profile_id === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.exec(resp.ai_profile_id)?.[0] === resp.ai_profile_id
+            ? resp.ai_profile_id : null,
         },
       ]);
     } catch (err) {
+      if (!current()) return;
       if (controller.signal.aborted) {
         setNotice(
           'Request connection aborted locally. Already-executed side effects or pending approvals are NOT automatically rolled back.',
@@ -335,10 +352,12 @@ export function ChatScreen() {
         setError(operatorErrorMessage(err, 'Chat request failed.'));
       }
     } finally {
-      abortRef.current = null;
-      setActiveRequestId(null);
-      setSending(false);
-      setCancelling(false);
+      if (current()) {
+        abortRef.current = null;
+        setActiveRequestId(null);
+        setSending(false);
+        setCancelling(false);
+      }
     }
   };
 
@@ -660,7 +679,7 @@ export function ChatScreen() {
             >
               {item.role === 'user'
                 ? 'You'
-                : `CoCo (${item.backend ?? 'assistant'}${
+                : `CoCo (${item.backend ?? 'assistant'}${item.profileId ? ` · ${item.profileId}` : ''}${
                     item.modelCalls ? ` · calls ${item.modelCalls.used}/${item.modelCalls.limit}` : ''
                   })`}
             </Text>
@@ -675,6 +694,7 @@ export function ChatScreen() {
             {item.toolCalls?.map((call, idx) => (
               <ToolCallCard key={`${item.id}-tc-${idx}`} call={call} />
             ))}
+            {item.backend === 'openai_compatible' ? <AiUsageReadout usage={item.aiUsage} /> : null}
             {item.role === 'assistant' ? <ReplySpeechButton text={item.content} /> : null}
           </View>
         )}
