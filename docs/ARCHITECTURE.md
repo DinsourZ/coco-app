@@ -4,14 +4,14 @@
 
 **CoCo App** is the public standalone native mobile companion client (Android & iOS) for the CoCo robot platform.
 
-- **Public (`DinsourZ/coco-app`)**: Mobile UI, platform-agnostic API client, WebSocket client, client-facing JSON Schemas, TypeScript protocol validators, synthetic Mock Mode, tests, and collaboration docs.
-- **Private (`DinsourZ/coco-os`)**: FastAPI backend, AI provider integrations & keys, tool execution policy & approval store, device WebSocket gateway & mTLS PKI, ESP32-S3 firmware, mechanical v3.1 CAD, Sentinel ops/telemetry storage, and deployment configs.
+- **Public (`DinsourZ/coco-app`)**: Mobile UI (`Chat`, `Workflows`, `Approvals`, `Devices`, `Pairing`, `Settings`), platform-agnostic API client, WebSocket client, client-facing JSON Schemas, TypeScript protocol validators, synthetic Mock Mode, tests, and collaboration docs.
+- **Private (`DinsourZ/coco-os`)**: FastAPI backend, AI provider integrations & keys, tool execution policy & approval store, device WebSocket gateway & private X.509 PKI, signed OTA release catalog, ESP32-S3 firmware (including `CocoEchoReference` + Q15 NLMS AEC), mechanical v3.1 CAD, Sentinel ops/telemetry storage, and deployment configs.
 
 ```mermaid
 flowchart LR
-  App["CoCo App (Android / iOS, Expo RN + TS)"] -->|"HTTPS Bearer (in-memory role token)"| Backend["Private CoCo OS Backend (FastAPI)"]
-  App -->|"WSS /ws/app (first-frame app.auth)"| Backend
-  Backend -->|"Policy / Approvals / AI / Device WS"| Device["ESP32-S3 Robot"]
+  App["CoCo App (Android / iOS, Expo RN + TS)"] -->|"HTTPS Bearer (RAM-only console / approver / audit tokens)"| Backend["Private CoCo OS Backend (FastAPI)"]
+  App -->|"WSS /ws/app (first-frame app.auth + workflow/device hints)"| Backend
+  Backend -->|"Policy / Approvals / PKI / OTA / AI / Device WS"| Device["ESP32-S3 Robot"]
   App -.->|"Offline Dev (Zero Hardware)"| Mock["MockCoCoClient (Synthetic Data)"]
 ```
 
@@ -33,18 +33,22 @@ Before scaffolding `coco-app`, `DinsourZ/coco-os` (`integration/coco-full-recove
 | Directory | Responsibility |
 |---|---|
 | `protocol/` | Extracted client-facing JSON Schemas & protocol specification (`app_message`, `tool_call`, `audio_*`, `voice_utterance`). |
-| `packages/protocol/` | Pure TypeScript types and strict runtime validators (`exactJson`, `controlContext`, `displayObservation`, `chatCancellation`, `ownedApprovals`, `approvalResponses`, `deviceObservation`). Zero DOM/browser globals. |
-| `packages/api-client/` | Platform-agnostic `HttpCoCoClient`, `openAppSocket` (`/ws/app`), `InMemoryAuthStore`, `validateBackendUrl`, `ApiError`/`operatorErrorMessage`, and synthetic `MockCoCoClient`. |
-| `src/` | Native Expo React Native UI (`App.tsx`, `CoCoContext`, `AppNavigator`, global `EmergencyStopBar`, `ChatScreen`, `DevicesScreen`, `PairingScreen`, `SettingsScreen`). |
-| `tests/` | Vitest unit & backend-contract test suites using 100% synthetic fixtures. |
+| `packages/protocol/` | Pure TypeScript types and strict runtime validators (`exactJson`, `controlContext`, `displayObservation`, `chatCancellation`, `ownedApprovals`, `approvalResponses`, `deviceObservation`, plus workflow, voice session, receipt, security posture, and governance hash-chain contracts). Zero DOM/browser globals. |
+| `packages/api-client/` | Platform-agnostic `HttpCoCoClient`, `openAppSocket` (`/ws/app`), `InMemoryAuthStore` (with background auto-lock policy), `validateBackendUrl`, `ApiError`/`operatorErrorMessage`, and synthetic `MockCoCoClient`. |
+| `src/` | Native Expo React Native UI (`App.tsx`, `CoCoContext`, `AppNavigator`, global `EmergencyStopBar`, `ChatScreen`, `WorkflowsScreen`, `ApprovalsScreen`, `DevicesScreen`, `PairingScreen`, `SettingsScreen`). |
+| `tests/` | Vitest unit & backend-contract test suites using 100% synthetic fixtures (`apiClient`, `config`, `mockClient`, `productCapabilities`, `protocol`, `securityAndApprovals`, `socket`). |
 | `scripts/secret_scan.mjs` | Deterministic scanner enforcing zero secrets, zero private IPs/URLs, zero forbidden files, and permissive direct dependency licenses. |
 | `docs/` | Architecture, migration provenance (`MIGRATION_MAP.md`), and multi-agent workflow (`AGENT_WORKFLOW.md`). |
 
 ## 4. Security & Safety Invariants
 
-1. **Configurable HTTPS/WSS Only**: Remote backends must use `https://` (`wss://` for `/ws/app`). Cleartext `http://`/`ws://` is blocked unless the user explicitly enables local loopback development (`localhost` / `127.0.0.1` / `[::1]`).
-2. **Role-Scoped Volatile RAM Tokens**: `console`, `approver`, and `audit` tokens are held strictly in `InMemoryAuthStore`. Token revisions invalidate stale views and clear one-time pairing codes or rotated credentials immediately.
-3. **First-Frame WebSocket Auth**: `/ws/app` sends `{"type":"app.auth","token":"..."}` as its first frame and sends `{"type":"ping"}` every 30s (within backend 300s idle timeout). Tokens never appear in URLs or cookies.
-4. **Independent Emergency STOP**: `EmergencyStopBar` is mounted above tab navigation, invokes `POST /api/devices/{id}/motion/stop` without `X-CoCo-Control-*` precondition headers, displays real server confirmation or error, and reminds operators that software STOP does not replace physical power cutoff.
-5. **Plain-Text Pairing QR**: `PairingScreen` renders a native View-based QR matrix encoding **only** the plain-text `pairing_code` — never an auto-claim URL or long-lived secret.
-6. **Honest Phase-2 Boundaries**: Mobile microphone capture (`mobile_voice_input`), native audio playback (`mobile_audio_playback`), and push notifications (`push_notifications`) are explicitly represented as `not_implemented` (`TODO`).
+1. **Configurable HTTPS/WSS Only**: Remote backends must use `https://` (`wss://` for `/ws/app`). Cleartext `http://`/`ws://` is blocked unless the user explicitly enables local loopback development (`localhost` / `127.0.0.1` / `[::1]`). Every request sets `credentials: 'omit'` and `cache: 'no-store'`.
+2. **3-Role Volatile RAM Isolation & Auto-Lock**:
+   - `console`: Chat, workflows, companion memory, bounded device actions, pairing, non-secret security posture (`/api/operations/security-posture`), requester-owned approval withdrawal (`/api/approvals/mine`), and owner-isolated timeline/Sentinel receipts.
+   - `approver`: Separation-of-duties review queue (`/api/approvals`, approve/reject).
+   - `audit`: Read-only redacted tool/approval audit streams and SHA-256 hash-chained governance security log (`/api/tools/security-log`).
+   - All tokens live strictly in `InMemoryAuthStore`. When **Auto-Lock RAM Tokens on Background** is enabled (default `true`), entering OS `'background'` state immediately wipes all 3 role tokens and increments auth revisions.
+3. **Foreground-Aware First-Frame WebSocket Auth**: `/ws/app` connects only while foregrounded (`AppState === 'active'`), sends `{"type":"app.auth","token":"..."}` as its first frame, pings every 30s, and triggers authoritative REST refreshes on `app.device_update` and `app.workflow_update`.
+4. **Independent Emergency STOP**: `EmergencyStopBar` is mounted above tab navigation, invokes `POST /api/devices/{id}/motion/stop` without `X-CoCo-Control-*` precondition headers, displays genuine server confirmation or error, and reminds operators that software STOP never replaces physical `V+` / `OE` power cutoff.
+5. **Safe Non-Locomotion Presets & Non-Authorizing Receipts**: Coordinated interaction presets never actuate tracks (`actuates_tracks: false`) and degrade to face-only when motion gates are latched. Timeline acknowledgments and synced Sentinel receipts record human triage only (`acknowledgment_grants_authority: false`) and never clear sticky device faults.
+6. **Plain-Text Pairing QR & Honest Hardware Gates**: `PairingScreen` encodes **only** the plain-text `pairing_code` (never an auto-claim URL). Native OS microphone capture (`mobile_voice_input`), native speaker playback (`mobile_audio_playback`), and push notifications (`push_notifications`) remain explicitly represented as `not_implemented` (`TODO`).

@@ -2,19 +2,27 @@
 
 Native Android & iOS companion app for **CoCo OS**, built with **Expo React Native + TypeScript**.
 
-> **Security Boundary**: CoCo App is a public thin client. All AI provider keys, tool authorization policies, approval enforcement, device WebSocket routing, and physical hardware safety controls remain exclusively in the private `DinsourZ/coco-os` backend and ESP32-S3 firmware.
+> **Security Boundary**: CoCo App is a public thin client. All AI provider keys, tool authorization policies, approval enforcement, device WebSocket routing, private X.509 CA keys, OTA trust rings, and physical hardware safety controls remain exclusively in the private `DinsourZ/coco-os` backend and ESP32-S3 firmware.
 
-## Features (Phase 1)
+## Core Capabilities (Phase 1 + Phase 2 + Security Governance)
 
-- **Native Android & iOS Foundation**: Expo SDK 52 + React Native 0.76 + strict TypeScript (`packages/protocol`, `packages/api-client`, `src/`).
-- **Zero-Hardware Mock Mode**: Defaults to synthetic **Mock Mode** so UI and workflows can be developed and tested without a physical robot or private backend.
+- **Native Android & iOS Architecture**: Expo SDK 52 + React Native 0.76 + strict TypeScript (`packages/protocol`, `packages/api-client`, `src/`) with 6 top-level tabs (`Chat`, `Workflows`, `Approvals`, `Devices`, `Pairing`, `Settings`).
+- **Zero-Hardware Mock Mode**: Defaults to synthetic **Mock Mode** so UI, workflows, approvals, and governance views can be developed and tested without a physical robot or private backend.
 - **Configurable HTTPS / WSS Backend**: Enter your private CoCo OS `https://` URL at runtime (cleartext `http://` is blocked except for explicit local loopback development). Zero hardcoded server addresses or keys.
-- **Role-Scoped In-Memory Auth**: `console`, `approver`, and `audit` tokens are held strictly in volatile RAM and authenticated over `Authorization: Bearer` (REST) and first-frame `app.auth` (`/ws/app`).
-- **Chat (`/api/chat`)**: Real backend chat contract, in-flight request cancellation (`POST /api/chat/requests/{id}/cancel`), tool call & approval badges, and optional server-side conversation history.
-- **Devices & Credential Lifecycle**: Online/offline state, capabilities, display observation, safe quick actions with `X-CoCo-Control-*` preconditions, and per-device credential metadata / rotate / revoke (with RAM-only one-time token display).
-- **Device Pairing**: Create/list/cancel one-time pairing tickets with expiry countdowns and plain-text QR code rendering (encodes only `pairing_code`, never auto-claims).
-- **Independent Emergency STOP**: Globally accessible STOP bar calling `POST /api/devices/{id}/motion/stop` without precondition headers, reporting genuine server outcomes and never fabricating success.
-- **Honest Phase-2 TODOs**: Mobile voice input, native audio playback, and push notifications are explicitly marked `TODO` / `not_implemented`.
+- **3-Role Volatile RAM Auth & Background Auto-Lock**: `console`, `approver`, and `audit` tokens live strictly in volatile RAM (`InMemoryAuthStore`), authenticated via `Authorization: Bearer` (`credentials: 'omit'`) and first-frame `app.auth` (`/ws/app`). Includes default-on **Auto-Lock RAM Tokens on Background** to wipe volatile tokens immediately when the app leaves foreground into background, plus verified account & credential expiry inspection (`GET /api/identity`).
+- **Chat, Multi-Model Routing, Memory & Voice Drafts (`ChatScreen`)**:
+  - Real `/api/chat` contract with per-turn AI model profile selection (`/api/ai/profiles`), per-request model-call allowance ceiling (`1..5`), in-flight cancellation (`POST /api/chat/requests/{id}/cancel`), and optional server-side conversation history.
+  - Structured opt-in **Companion Memory** CRUD (`/api/memory`, data-only prompt context; never re-authorizes actions).
+  - Bounded single-shot & progressive streaming PCM16 **Voice Draft ASR** (`/api/voice/transcribe`, `/api/voice/transcribe/sessions/*`) and RIFF-validated **WAV Reply Speech** (`/api/voice/speech`).
+- **Bounded Multi-Step Workflows (`WorkflowsScreen`)**: Launch, inspect, cancel, and explicitly continue reviewed workflows (`/api/workflows*`) without automatic replay, plus live runtime slot telemetry (`/api/workflows/runtime`) and signed-cursor workflow history search (`/api/workflows/query`).
+- **Separation-of-Duties Approvals & Security Audit (`ApprovalsScreen`)**:
+  - **Console Role**: Inspect requester-owned approvals (`/api/approvals/mine`), withdraw pending requests, and read non-secret deployment security posture (`/api/operations/security-posture`).
+  - **Approver Role**: Independently approve or reject pending tool/motion requests (`/api/approvals`).
+  - **Audit Role**: Read redacted tool/approval audit streams and verify the SHA-256 hash-chained governance security log (`/api/tools/security-log`).
+- **Devices, Safe Interaction Presets, OTA/PKI & Synced Receipts (`DevicesScreen`)**: Online/offline state, display observation, safe non-locomotion expression + head interaction presets (`/api/devices/{id}/behavior/{preset}`, `actuates_tracks=false`, degrades to face-only when motion gates are latched), per-device credential rotate/revoke, OTA readiness & X.509 PKI certificate status, unified 5-source device timeline with owner-isolated acknowledgments, and server-synchronized Sentinel rule notice read receipts (`/api/sentinel/v1/notifications/receipts`).
+- **Device Pairing (`PairingScreen`)**: Create/list/cancel one-time pairing tickets with expiry countdowns and native View-based plain-text QR code rendering (encodes only `pairing_code`, never auto-claims).
+- **Independent Emergency STOP (`EmergencyStopBar`)**: Globally mounted above navigation, calling `POST /api/devices/{id}/motion/stop` without `X-CoCo-Control-*` precondition headers, reporting genuine server outcomes, and reminding operators that software STOP never replaces physical `V+` / `OE` power cutoff.
+- **Honest Hardware Boundaries**: Native OS microphone hardware capture (`mobile_voice_input`), native speaker playback (`mobile_audio_playback`), and APNs/FCM push notifications (`push_notifications`) remain explicitly marked `TODO` / `not_implemented` until native hardware bindings are approved.
 
 ## Quick Start
 
