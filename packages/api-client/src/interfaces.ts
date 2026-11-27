@@ -43,6 +43,7 @@ import type {
   VoiceSpeechWavResult,
   WorkflowContinueRequest,
   WorkflowLaunchRequest,
+  WorkflowLaunchReceipt,
   WorkflowQueryPage,
   WorkflowQueryRequest,
   WorkflowRecentList,
@@ -144,12 +145,13 @@ export interface CoCoClient {
   // Bounded multi-step workflows
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
   getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
-  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  getWorkflowByRequest(requestId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowLaunchReceipt>;
   continueWorkflow(
     taskId: string,
     req: WorkflowContinueRequest,
     signal?: AbortSignal,
-  ): Promise<WorkflowSnapshot>;
+  ): Promise<WorkflowLaunchReceipt>;
   cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
 
   // Private bounded voice draft ASR & validated WAV speech synthesis

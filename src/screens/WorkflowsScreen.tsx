@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { operatorErrorMessage } from '@coco/api-client';
+import { ApiError, operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
   type AiProfileSummary,
@@ -21,7 +21,21 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
 
+const toolStatus = {
+  requested: 'Requested', executed: 'Tool returned', sent: 'Sent; device effect unconfirmed',
+  pending_approval: 'Awaiting approval', blocked: 'Blocked', failed: 'Failed',
+};
+
 export function WorkflowsScreen() {
+  const { client, authRevision, mode } = useCoCo();
+  const scope = useRef({ client, authRevision, mode, version: 0 });
+  if (scope.current.client !== client || scope.current.authRevision !== authRevision || scope.current.mode !== mode) {
+    scope.current = { client, authRevision, mode, version: scope.current.version + 1 };
+  }
+  return <WorkflowSession key={scope.current.version} />;
+}
+
+function WorkflowSession() {
   const {
     client,
     mode,
@@ -29,6 +43,7 @@ export function WorkflowsScreen() {
     authRevision,
     selectedDeviceId,
     workflowSocketRevision,
+    isForeground,
   } = useCoCo();
 
   const [goal, setGoal] = useState('');
@@ -36,6 +51,7 @@ export function WorkflowsScreen() {
   const [maxModelCalls, setMaxModelCalls] = useState('8');
   const [profiles, setProfiles] = useState<AiProfileSummary[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [reviewEachStep, setReviewEachStep] = useState(false);
 
   const [recentTasks, setRecentTasks] = useState<WorkflowTaskSummary[]>([]);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(null);
@@ -43,149 +59,224 @@ export function WorkflowsScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<WorkflowQueryItem[] | null>(null);
   const [searchCursor, setSearchCursor] = useState<string | null>(null);
-  const [skipUnconfirmed, setSkipUnconfirmed] = useState(false);
+  const [reviewedCheckpoint, setReviewedCheckpoint] = useState<string | null>(null);
+  const checkpointKey = activeWorkflow ? `${activeWorkflow.task.task_id}:${activeWorkflow.revision}` : null;
+  const skipUnconfirmed = checkpointKey !== null && reviewedCheckpoint === checkpointKey;
+  const [unknownRequest, setUnknownRequest] = useState<string | null>(null);
+  const [observedAt, setObservedAt] = useState<number | null>(null);
+  const mounted = useRef(true), foreground = useRef(isForeground); foreground.current = isForeground;
+  const generation = useRef(authStore.getRevision()).current;
+  const read = useRef<AbortController | null>(null), mutation = useRef<AbortController | null>(null);
+  const selected = useRef(activeWorkflow); selected.current = activeWorkflow;
+  const queuedHint = useRef(false), refreshCurrent = useRef<() => Promise<void>>(async () => {});
+  const current = useCallback(() => mounted.current && authStore.getRevision() === generation, [authStore, generation]);
+  const ready = Boolean(client && (mode === 'mock' || authStore.hasToken('console')) && isForeground);
 
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; read.current?.abort(); mutation.current?.abort(); };
+  }, []);
+  useEffect(() => {
+    if (!isForeground) { read.current?.abort(); mutation.current?.abort(); queuedHint.current = false; }
+  }, [isForeground]);
+
+  async function bounded<T>(controller: AbortController, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined, abort!: () => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      abort = () => reject(new Error('Workflow request cancelled'));
+      controller.signal.addEventListener('abort', abort, { once: true });
+      if (controller.signal.aborted) abort();
+      timer = setTimeout(() => { controller.abort(); reject(new Error('Workflow request timed out')); }, 10000);
+    });
+    try { return await Promise.race([operation(controller.signal), interrupted]); }
+    finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort); }
+  }
+  const show = (workflow: WorkflowSnapshot) => {
+    selected.current = workflow; setActiveWorkflow(workflow); setObservedAt(Date.now());
+  };
+  const finishRead = (controller: AbortController) => {
+    if (read.current !== controller) return;
+    read.current = null;
+    if (!current()) return;
+    setLoading(false);
+    if (queuedHint.current && foreground.current) {
+      queuedHint.current = false; void refreshCurrent.current();
+    }
+  };
+
+  const refreshProgress = useCallback(async () => {
+    const task = selected.current;
+    if (!client || !foreground.current || !current() || !task) return;
+    if (read.current) { queuedHint.current = true; return; }
+    const controller = new AbortController(); read.current = controller; setLoading(true);
+    try {
+      const detail = await bounded(controller, signal => client.getWorkflow(task.task.task_id, signal));
+      if (current() && !controller.signal.aborted && selected.current?.task.task_id === task.task.task_id) { show(detail); setReadError(null); }
+    } catch {
+      if (current() && foreground.current) setReadError('Progress unavailable. Showing the last observation; no work was restarted.');
+    } finally { finishRead(controller); }
+  }, [client, current]);
+  refreshCurrent.current = refreshProgress;
+
   const loadWorkflows = useCallback(async () => {
-    if (!client) return;
+    if (!client || !foreground.current || !current() || read.current) return;
     if (mode === 'live' && !authStore.hasToken('console')) {
       setRecentTasks([]);
       setActiveWorkflow(null);
       return;
     }
-    setLoading(true);
+    const controller = new AbortController(); read.current = controller; setLoading(true);
     try {
-      const [recent, profileCat, rt] = await Promise.all([
-        client.recentWorkflows(),
-        client.aiProfiles().catch(() => null),
-        client.workflowRuntime().catch(() => null),
-      ]);
+      const [recent, profileCat, rt] = await bounded(controller, signal => Promise.all([
+        client.recentWorkflows(signal), client.aiProfiles(signal).catch(() => null), client.workflowRuntime(signal).catch(() => null),
+      ]));
+      if (!current() || controller.signal.aborted) return;
       setRecentTasks(recent.tasks);
       setRuntimeStatus(rt);
       if (profileCat) {
         setProfiles(profileCat.profiles);
       }
-      if (activeWorkflow) {
-        const refreshed = await client.getWorkflow(activeWorkflow.task.task_id).catch(() => null);
-        if (refreshed) setActiveWorkflow(refreshed);
-      } else if (recent.tasks.length > 0) {
-        const first = await client.getWorkflow(recent.tasks[0].task_id).catch(() => null);
-        if (first) setActiveWorkflow(first);
+      setReadError(null);
+      if (selected.current) queuedHint.current = true;
+      else if (recent.tasks.length > 0) {
+        const first = await bounded(controller, signal => client.getWorkflow(recent.tasks[0].task_id, signal));
+        if (current() && !controller.signal.aborted && !selected.current) show(first);
       }
-      setError(null);
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Unable to load workflows.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [client, mode, authStore, activeWorkflow]);
+      if (current() && foreground.current) setReadError(operatorErrorMessage(err, 'Unable to load workflows.'));
+    } finally { finishRead(controller); }
+  }, [client, mode, authStore, current]);
 
   useEffect(() => {
     void loadWorkflows();
-  }, [authRevision, mode, workflowSocketRevision]);
+  }, [loadWorkflows, isForeground]);
+  useEffect(() => { if (workflowSocketRevision > 0 && isForeground) void refreshProgress(); }, [workflowSocketRevision, isForeground, refreshProgress]);
+  useEffect(() => {
+    if (!isForeground || !activeWorkflow || !['admitted', 'running'].includes(activeWorkflow.task.status)) return;
+    const timer = setTimeout(() => void refreshProgress(), readError ? 5000 : 2500);
+    return () => clearTimeout(timer);
+  }, [activeWorkflow, loading, readError, isForeground, refreshProgress]);
 
   const inspectWorkflow = async (taskId: string) => {
-    if (!client) return;
-    setLoading(true);
-    setSkipUnconfirmed(false);
+    if (!client || !ready || !current() || read.current || mutation.current) return;
+    const controller = new AbortController(); read.current = controller; setLoading(true);
+    setReviewedCheckpoint(null);
     try {
-      const detail = await client.getWorkflow(taskId);
-      setActiveWorkflow(detail);
-      setError(null);
+      const detail = await bounded(controller, signal => client.getWorkflow(taskId, signal));
+      if (current() && !controller.signal.aborted) { show(detail); setReadError(null); }
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Could not inspect workflow checkpoint.'));
-    } finally {
-      setLoading(false);
-    }
+      if (current()) setReadError(operatorErrorMessage(err, 'Could not inspect workflow checkpoint.'));
+    } finally { finishRead(controller); }
   };
 
   const handleSearch = async (appendCursor?: string | null) => {
-    if (!client) return;
-    setLoading(true);
+    if (!client || !ready || !current() || read.current) return;
+    const controller = new AbortController(); read.current = controller; setLoading(true);
     try {
-      const page = await client.queryWorkflows({
+      const page = await bounded(controller, signal => client.queryWorkflows({
         query: searchQuery.trim() || undefined,
         limit: 10,
         cursor: appendCursor ?? undefined,
-      });
+      }, signal));
+      if (!current() || controller.signal.aborted) return;
       setSearchResults((prev) =>
         appendCursor && prev ? [...prev, ...page.tasks] : page.tasks,
       );
       setSearchCursor(page.has_more ? page.next_cursor : null);
-      setError(null);
+      setReadError(null);
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Workflow search unavailable.'));
-    } finally {
-      setLoading(false);
-    }
+      if (current()) setReadError(operatorErrorMessage(err, 'Workflow search unavailable.'));
+    } finally { finishRead(controller); }
   };
 
   const handleLaunch = async () => {
-    if (!client || busy) return;
+    if (!client || !ready || !current() || mutation.current || unknownRequest) return;
     const cleanGoal = goal.trim();
     const steps = stepsText
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
-    if (!cleanGoal || steps.length === 0 || steps.length > 8) {
+    if (!cleanGoal || Array.from(cleanGoal).length > 200 || steps.length === 0 || steps.length > 8 || steps.some(step => Array.from(step).length > 180)) {
       setError('Provide a goal and between 1 and 8 explicit steps (one per line).');
       return;
     }
-    const parsedBudget = Math.max(1, Math.min(32, Number.parseInt(maxModelCalls, 10) || 8));
+    const parsedBudget = Number(maxModelCalls);
+    if (!Number.isInteger(parsedBudget) || parsedBudget < 1 || parsedBudget > 32) { setError('Model call allowance must be between 1 and 32.'); return; }
 
     setBusy(true);
     setError(null);
     setNotice(null);
+    const controller = new AbortController(); mutation.current = controller;
+    let requestId: string | null = null;
     try {
-      const snap = await client.launchWorkflow({
+      const id = generateChatRequestId(); requestId = id;
+      const receipt = await bounded(controller, signal => client.launchWorkflow({
         goal: cleanGoal,
         steps,
-        request_id: generateChatRequestId(),
+        request_id: id,
         max_model_calls: parsedBudget,
         model_profile_id: selectedProfileId,
         device_id: selectedDeviceId,
-      });
-      setActiveWorkflow(snap);
+        ...(reviewEachStep ? { review_each_step: true } : {}),
+      }, signal));
+      if (!current()) return;
+      if (controller.signal.aborted) { setUnknownRequest(id); return; }
+      if (receipt.state === 'STOP_BYPASSED') {
+        setNotice('Request handed to the independent STOP path. No workflow started; check device state.');
+        return;
+      }
+      const snap = receipt.workflow;
+      show(snap);
       setGoal('');
       setStepsText('');
       setNotice(
-        `Launched workflow ${snap.task.task_id}. Saved checkpoints never replay automatically on restart.`,
+        receipt.state === 'RETAINED' ? 'Opened the original request; no work was repeated.' : `Workflow ${snap.task.task_id} received. Leaving this page does not cancel it.`,
       );
-      const recent = await client.recentWorkflows();
-      setRecentTasks(recent.tasks);
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Workflow launch failed.'));
+      if (current()) {
+        const unknown = requestId && !(err instanceof ApiError && [400, 401, 403, 404, 422, 429].includes(err.status));
+        setUnknownRequest(unknown ? requestId : null);
+        setError(unknown ? 'Launch receipt not confirmed. Look up the original request before submitting more work.' : operatorErrorMessage(err, 'Workflow was not accepted.'));
+      }
     } finally {
-      setBusy(false);
+      if (mutation.current === controller) mutation.current = null;
+      if (current()) { setBusy(false); void loadWorkflows(); }
     }
   };
 
   const handleCancel = async () => {
-    if (!client || !activeWorkflow || busy) return;
+    if (!client || !ready || !current() || !activeWorkflow || mutation.current) return;
+    const controller = new AbortController(); mutation.current = controller;
     setBusy(true);
     setError(null);
     try {
-      const updated = await client.cancelWorkflow(activeWorkflow.task.task_id);
-      setActiveWorkflow(updated);
+      const updated = await bounded(controller, signal => client.cancelWorkflow(activeWorkflow.task.task_id, signal));
+      if (!current() || controller.signal.aborted) return;
+      show(updated);
       setNotice(
         updated.cancellation_requested
           ? 'Cancellation requested. Already-issued approvals or device STOP remain independent.'
           : 'Workflow is no longer running locally.',
       );
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Could not cancel workflow.'));
+      if (current()) setError(operatorErrorMessage(err, 'Cancellation receipt not confirmed. Refresh the task.'));
     } finally {
-      setBusy(false);
+      if (mutation.current === controller) mutation.current = null;
+      if (current()) setBusy(false);
     }
   };
 
   const handleContinue = async () => {
-    if (!client || !activeWorkflow?.plan || busy) return;
-    const remaining = activeWorkflow.plan.steps
+    if (!client || !ready || !current() || !activeWorkflow?.plan || mutation.current || unknownRequest
+      || ['admitted', 'running'].includes(activeWorkflow.task.status) || (hasDoingStep && !skipUnconfirmed)) return;
+    const plan = activeWorkflow.plan;
+    const remaining = plan.steps
       .filter((step) => step.status === 'todo')
       .map((step) => step.text);
     if (remaining.length === 0) {
@@ -195,26 +286,40 @@ export function WorkflowsScreen() {
     setBusy(true);
     setError(null);
     setNotice(null);
+    const controller = new AbortController(); mutation.current = controller;
+    let requestId: string | null = null;
     try {
-      const continued = await client.continueWorkflow(activeWorkflow.task.task_id, {
-        goal: activeWorkflow.plan.goal,
+      const id = generateChatRequestId(); requestId = id;
+      const receipt = await bounded(controller, signal => client.continueWorkflow(activeWorkflow.task.task_id, {
+        goal: plan.goal,
         steps: remaining,
-        request_id: generateChatRequestId(),
+        request_id: id,
         expected_revision: activeWorkflow.revision,
         skip_unconfirmed_step: skipUnconfirmed,
         max_model_calls: activeWorkflow.model_calls?.limit ?? 8,
         model_profile_id: selectedProfileId ?? activeWorkflow.requested_profile_id,
         device_id: selectedDeviceId,
-      });
-      setActiveWorkflow(continued);
-      setSkipUnconfirmed(false);
+        ...(reviewEachStep || activeWorkflow.review_each_step ? { review_each_step: true } : {}),
+      }, signal));
+      if (!current()) return;
+      if (controller.signal.aborted) { setUnknownRequest(id); return; }
+      if (receipt.state === 'STOP_BYPASSED') {
+        setNotice('Request handed to the independent STOP path. No continuation started; check device state.');
+        return;
+      }
+      const continued = receipt.workflow;
+      show(continued);
+      setReviewedCheckpoint(null);
       setNotice(`Continued remaining steps in new workflow ${continued.task.task_id}.`);
-      const recent = await client.recentWorkflows();
-      setRecentTasks(recent.tasks);
     } catch (err) {
-      setError(operatorErrorMessage(err, 'Workflow continuation rejected.'));
+      if (current()) {
+        const unknown = requestId && !(err instanceof ApiError && [400, 401, 403, 404, 422, 429].includes(err.status));
+        setUnknownRequest(unknown ? requestId : null);
+        setError(unknown ? 'Continuation receipt not confirmed. Look up the original request before continuing again.' : operatorErrorMessage(err, 'Workflow continuation rejected.'));
+      }
     } finally {
-      setBusy(false);
+      if (mutation.current === controller) mutation.current = null;
+      if (current()) { setBusy(false); void loadWorkflows(); }
     }
   };
 
@@ -224,14 +329,30 @@ export function WorkflowsScreen() {
   const remainingCount =
     activeWorkflow?.plan?.steps.filter((step) => step.status === 'todo').length ?? 0;
 
+  const resolveUnknown = async () => {
+    if (!client || !ready || !current() || mutation.current || !unknownRequest) return;
+    const controller = new AbortController(); mutation.current = controller; setBusy(true);
+    try {
+      const workflow = await bounded(controller, signal => client.getWorkflowByRequest(unknownRequest, signal));
+      if (!current() || controller.signal.aborted) return;
+      show(workflow); setUnknownRequest(null); setError(null); setNotice('Found the original request. No work was repeated.');
+    } catch {
+      if (current()) setError('No readable retained request found. Check history; absence does not prove no tools ran.');
+    } finally {
+      if (mutation.current === controller) mutation.current = null;
+      if (current()) setBusy(false);
+    }
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.headerRow}>
         <Text style={styles.title}>Bounded Workflows</Text>
-        <Pressable style={styles.refreshBtn} onPress={() => void loadWorkflows()}>
+        <Pressable style={styles.refreshBtn} disabled={!ready || loading} onPress={() => void loadWorkflows()}>
           <Text style={styles.refreshBtnText}>{loading ? '...' : 'Refresh'}</Text>
         </Pressable>
       </View>
+      {!ready ? <Text style={styles.metaText}>Set Console access in Settings to read and manage your tasks.</Text> : null}
 
       {runtimeStatus ? (
         <View style={styles.card}>
@@ -243,9 +364,9 @@ export function WorkflowsScreen() {
         </View>
       ) : null}
 
-      {error ? (
+      {error || readError ? (
         <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{error}</Text>
+          <Text style={styles.errorText}>{error ?? readError}</Text>
         </View>
       ) : null}
       {notice ? (
@@ -253,6 +374,16 @@ export function WorkflowsScreen() {
           <Text style={styles.noticeText}>{notice}</Text>
         </View>
       ) : null}
+      {unknownRequest ? <View style={styles.card}>
+        <Text style={styles.cardTitle}>Request outcome not confirmed</Text>
+        <Text style={styles.metaText}>Look up the original request without starting it again. If this server cannot find it, check retained history before submitting new work.</Text>
+        <Pressable style={styles.primaryBtn} disabled={busy || !ready} onPress={() => void resolveUnknown()}>
+          <Text style={styles.primaryBtnText}>Find Original Request</Text>
+        </Pressable>
+        <Pressable style={styles.refreshBtn} disabled={busy || !ready} onPress={() => { setUnknownRequest(null); setError(null); }}>
+          <Text style={styles.refreshBtnText}>I checked history; allow a new request</Text>
+        </Pressable>
+      </View> : null}
 
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Launch Multi-Step Task</Text>
@@ -304,9 +435,15 @@ export function WorkflowsScreen() {
           </View>
         ) : null}
 
+        <Pressable style={styles.checkboxRow} accessibilityRole="checkbox" accessibilityState={{ checked: reviewEachStep, disabled: busy }}
+          disabled={busy} onPress={() => setReviewEachStep(value => !value)}>
+          <Text style={styles.metaLabel}>[{reviewEachStep ? 'X' : ' '}] Pause after each returned step</Text>
+        </Pressable>
+        <Text style={styles.metaText}>A reviewed continuation contains only unstarted steps. An enabled step-review policy stays with the continued task.</Text>
+
         <Pressable
-          style={[styles.primaryBtn, busy && styles.btnDisabled]}
-          disabled={busy}
+          style={[styles.primaryBtn, (busy || !ready || Boolean(unknownRequest)) && styles.btnDisabled]}
+          disabled={busy || !ready || Boolean(unknownRequest)}
           onPress={() => void handleLaunch()}
         >
           <Text style={styles.primaryBtnText}>{busy ? 'Submitting...' : 'Launch Workflow'}</Text>
@@ -335,6 +472,23 @@ export function WorkflowsScreen() {
               ? ` · Model Calls ${activeWorkflow.model_calls.used}/${activeWorkflow.model_calls.limit}`
               : ''}
           </Text>
+          <View style={styles.progressTrack} accessibilityRole="progressbar"
+            accessibilityLabel="Workflow steps returned" accessibilityValue={{ min: 0, max: activeWorkflow.total_steps, now: activeWorkflow.completed_steps }}>
+            <View style={[styles.progressFill, { width: `${activeWorkflow.total_steps ? 100 * activeWorkflow.completed_steps / activeWorkflow.total_steps : 0}%` as `${number}%` }]} />
+          </View>
+          {observedAt ? <Text style={styles.metaText}>Last read {new Date(observedAt).toLocaleTimeString()} · {loading ? 'Refreshing' : 'Observed checkpoint'}</Text> : null}
+          <Text style={styles.metaText}>Requested model: {activeWorkflow.requested_profile_id ?? 'Server route'} · Last saved response model: {activeWorkflow.response_profile_id ?? 'Not observed'}</Text>
+          {activeWorkflow.tool_activity ? <View style={styles.observationBox}>
+            <Text style={styles.metaLabel}>{activeWorkflow.tool_activity.source === 'LIVE' ? 'Live process observation' : 'Saved tool observation'}</Text>
+            <Text selectable style={styles.resultText}>{activeWorkflow.tool_activity.tool} · {toolStatus[activeWorkflow.tool_activity.status]}</Text>
+            <Text style={styles.metaText}>Tool {activeWorkflow.tool_activity.step_index} · A returned tool does not confirm a physical effect.</Text>
+          </View> : null}
+          {activeWorkflow.model_usage ? <View style={styles.observationBox}>
+            <Text style={styles.metaLabel}>{activeWorkflow.model_usage.source === 'LIVE' ? 'Current' : 'Saved'} provider-reported usage</Text>
+            <Text style={styles.resultText}>{activeWorkflow.model_usage.total_tokens === null ? 'Token count unknown' : `${activeWorkflow.model_usage.total_tokens.toLocaleString()} reported tokens`}</Text>
+            <Text style={styles.metaText}>{activeWorkflow.model_usage.reported_calls}/{activeWorkflow.model_usage.provider_calls} responses with usage · {activeWorkflow.model_usage.coverage}</Text>
+            <Text style={styles.metaText}>Failed requests and unreported provider charges may be absent. Attempts are counted separately above.</Text>
+          </View> : null}
           {activeWorkflow.plan ? (
             <View style={styles.stepList}>
               <Text style={styles.goalText}>Goal: {activeWorkflow.plan.goal}</Text>
@@ -355,11 +509,18 @@ export function WorkflowsScreen() {
               ))}
             </View>
           ) : null}
+          {typeof activeWorkflow.task.result_summary === 'string' && activeWorkflow.task.result_summary ? <View style={styles.observationBox}>
+            <Text style={styles.metaLabel}>Latest saved response</Text>
+            <Text selectable style={styles.resultText}>{activeWorkflow.task.result_summary}</Text>
+          </View> : null}
+          {activeWorkflow.task.error_category === 'WORKFLOW_STEP_REVIEW_REQUIRED' ? <Text style={styles.warnText}>Step response saved. Review it before continuing the remaining steps.</Text> : null}
+          {activeWorkflow.review_each_step ? <Text style={styles.metaText}>Step review is enabled and inherited by continuations.</Text> : null}
 
           {hasDoingStep ? (
             <Pressable
               style={styles.checkboxRow}
-              onPress={() => setSkipUnconfirmed((prev) => !prev)}
+              accessibilityRole="checkbox" accessibilityState={{ checked: skipUnconfirmed }}
+              onPress={() => setReviewedCheckpoint(skipUnconfirmed ? null : checkpointKey)}
             >
               <Text style={styles.warnText}>
                 [{skipUnconfirmed ? 'X' : ' '}] Skip interrupted in-progress step after manual outcome review
@@ -368,15 +529,15 @@ export function WorkflowsScreen() {
           ) : null}
 
           <View style={styles.actionRow}>
-            {activeWorkflow.task.status === 'running' ? (
-              <Pressable style={styles.warnBtn} disabled={busy} onPress={() => void handleCancel()}>
+            {['admitted', 'running'].includes(activeWorkflow.task.status) ? (
+              <Pressable style={styles.warnBtn} disabled={busy || !ready} onPress={() => void handleCancel()}>
                 <Text style={styles.warnBtnText}>Cancel Workflow</Text>
               </Pressable>
             ) : null}
-            {activeWorkflow.task.status !== 'running' && remainingCount > 0 ? (
+            {!['admitted', 'running'].includes(activeWorkflow.task.status) && remainingCount > 0 ? (
               <Pressable
                 style={styles.primaryBtn}
-                disabled={busy}
+                disabled={busy || !ready || loading || Boolean(unknownRequest) || (hasDoingStep && !skipUnconfirmed)}
                 onPress={() => void handleContinue()}
               >
                 <Text style={styles.primaryBtnText}>
@@ -526,7 +687,11 @@ const styles = StyleSheet.create({
   stepList: { gap: 6 },
   stepRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepText: { flex: 1, fontSize: 13, color: colors.textSecondary },
-  checkboxRow: { paddingVertical: 4 },
+  checkboxRow: { paddingVertical: 4, minHeight: MIN_TOUCH_TARGET, justifyContent: 'center' },
+  progressTrack: { height: 6, borderRadius: radii.pill, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+  progressFill: { height: 6, backgroundColor: colors.accent, borderRadius: radii.pill },
+  observationBox: { padding: spacing.sm, gap: spacing.xs, borderRadius: radii.sm, backgroundColor: colors.surfaceAlt },
+  resultText: { color: colors.textPrimary, fontSize: 14, lineHeight: 21 },
   warnText: { fontSize: 12, fontWeight: '700', color: colors.warning },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   errorBox: { backgroundColor: colors.dangerSoft, padding: spacing.md, borderRadius: radii.sm },

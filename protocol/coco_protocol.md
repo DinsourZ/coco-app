@@ -50,3 +50,26 @@ Adapted from CoCo OS `protocol/coco_protocol.md` (`integration/coco-full-recover
    Invalid or missing auth closes the socket with WebSocket policy violation (`1008`).
 3. Send keepalive `{"type": "ping"}` every 30 seconds (well within backend `app_ws_idle_timeout_s`, default 300s). Server responds with `{"type": "pong"}`.
 4. Server pushes live updates such as `app.device_update`, `settings.language.changed`, and `app.approval_update`. See [`schemas/app_message.schema.json`](./schemas/app_message.schema.json).
+
+## Native workflow progress and recovery
+
+The Workflows tab reads `GET /api/workflows/{task_id}` after owner-only socket
+hints, with a foreground-only 2.5-second fallback for admitted/running tasks.
+Reads coalesce and do not overlap; identity/backend changes discard the previous
+view and late results. Backgrounding cancels local reads, not server-owned work.
+
+The detail view shows the saved response, step progress, declared/requested model,
+optional `tool_activity` and `model_usage`. LIVE and CHECKPOINT observations stay
+distinct. Reported Token counts exclude unknown billing; a returned tool never
+asserts a physical effect. Older servers without these optional fields remain
+readable. An optional `review_each_step: true` request requires a backend that
+supports per-step review; it is omitted when off. Rejection never triggers a
+fallback launch with weaker settings. Continuations preserve enabled review and
+require explicit review of a `doing` step at the displayed revision.
+
+Launch/continuation results distinguish RUNNING, RETAINED and STOP_BYPASSED.
+STOP has no fabricated task. On an ambiguous receipt, the tab blocks new work
+and offers `GET /api/workflows/requests/{request_id}` without resubmission. This
+lookup requires backend request-identity support; unavailable/evicted history
+cannot prove no effect. The pending correlation remains in page memory only;
+no bearer, draft or request intent is persisted on the phone.

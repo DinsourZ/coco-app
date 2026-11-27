@@ -47,6 +47,7 @@ import {
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
   type WorkflowLaunchRequest,
+  type WorkflowLaunchReceipt,
   type WorkflowQueryPage,
   type WorkflowQueryRequest,
   type WorkflowRecentList,
@@ -76,6 +77,7 @@ export class MockCoCoClient implements CoCoClient {
   private activeProfileId = 'default-local';
   private memoryItems: CompanionMemoryItem[];
   private workflows: Map<string, WorkflowSnapshot>;
+  private workflowRequests = new Map<string, { taskId: string; intent: string }>();
   private workflowSeq = 1;
   private ackedTimelineIds = new Set<string>();
   private syncedNoticeReceiptKeys: string[] = [];
@@ -822,7 +824,30 @@ export class MockCoCoClient implements CoCoClient {
     return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
   }
 
-  async launchWorkflow(req: WorkflowLaunchRequest): Promise<WorkflowSnapshot> {
+  private workflowIntent(req: WorkflowLaunchRequest, parent: string | null): string {
+    const continued = req as WorkflowContinueRequest;
+    return JSON.stringify([parent, req.goal, req.steps, req.remember ?? false, req.max_model_calls ?? 16,
+      req.model_profile_id ?? null, req.device_id ?? null, req.review_each_step ?? false,
+      continued.expected_revision ?? null, continued.skip_unconfirmed_step ?? false]);
+  }
+
+  private async retainedWorkflow(req: WorkflowLaunchRequest, parent: string | null): Promise<WorkflowLaunchReceipt | null> {
+    const retained = this.workflowRequests.get(req.request_id);
+    if (!retained) return null;
+    if (retained.intent !== this.workflowIntent(req, parent)) throw new ApiError(409, 'Mock request identity already used', 'WORKFLOW_REQUEST_CONFLICT');
+    return { state: 'RETAINED', workflow: await this.getWorkflow(retained.taskId) };
+  }
+
+  async getWorkflowByRequest(requestId: string): Promise<WorkflowSnapshot> {
+    const retained = this.workflowRequests.get(requestId);
+    if (!retained) throw new ApiError(404, 'Mock request not retained', 'WORKFLOW_NOT_FOUND');
+    return this.getWorkflow(retained.taskId);
+  }
+
+  async launchWorkflow(req: WorkflowLaunchRequest): Promise<WorkflowLaunchReceipt> {
+    if (req.steps.some(step => /^(stop|停止)$/i.test(step.trim()))) return { state: 'STOP_BYPASSED' };
+    const retained = await this.retainedWorkflow(req, null);
+    if (retained) return retained;
     const now = Math.floor(Date.now() / 1000);
     const taskId = `wf-mock-${String(++this.workflowSeq).padStart(3, '0')}`;
     const steps = req.steps.map((text, idx) => ({
@@ -839,6 +864,8 @@ export class MockCoCoClient implements CoCoClient {
           ? '[Mock] Workflow completed.'
           : '[Mock] Step 1 checkpointed; confirm remaining steps to continue.',
         updated_at: now,
+        result_summary: '[Mock] First step returned. Check the synthetic checkpoint.',
+        error_category: !allDone && req.review_each_step ? 'WORKFLOW_STEP_REVIEW_REQUIRED' : null,
       },
       model_calls: {
         used: 1,
@@ -858,16 +885,21 @@ export class MockCoCoClient implements CoCoClient {
       total_steps: steps.length,
       effects_confirmed: false,
       automatic_replay: false,
+      review_each_step: req.review_each_step ?? false,
       state: allDone ? 'SUCCEEDED' : 'UNCERTAIN',
     };
     this.workflows.set(taskId, snap);
-    return JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot;
+    this.workflowRequests.set(req.request_id, { taskId, intent: this.workflowIntent(req, null) });
+    return { state: 'RUNNING', workflow: JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot };
   }
 
   async continueWorkflow(
     taskId: string,
     req: WorkflowContinueRequest,
-  ): Promise<WorkflowSnapshot> {
+  ): Promise<WorkflowLaunchReceipt> {
+    if (req.steps.some(step => /^(stop|停止)$/i.test(step.trim()))) return { state: 'STOP_BYPASSED' };
+    const retained = await this.retainedWorkflow(req, taskId);
+    if (retained) return retained;
     const parent = this.workflows.get(taskId);
     if (!parent) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
     if (parent.revision !== req.expected_revision) {
@@ -875,17 +907,23 @@ export class MockCoCoClient implements CoCoClient {
     }
     const now = Math.floor(Date.now() / 1000);
     const childId = `wf-mock-${String(++this.workflowSeq).padStart(3, '0')}`;
-    const steps = req.steps.map((text) => ({ text, status: 'done' as const }));
+    const review = parent.review_each_step === true || req.review_each_step === true;
+    const steps = req.steps.map((text, index) => ({ text, status: review && index > 0 ? 'todo' as const : 'done' as const }));
+    const completed = steps.filter(step => step.status === 'done').length;
+    const paused = completed < steps.length;
     const snap: WorkflowSnapshot = {
       schema_version: 1,
       task: {
         task_id: childId,
-        status: 'succeeded',
-        summary: `[Mock] Continued from ${taskId} and finished ${steps.length} step(s).`,
+        status: paused ? 'uncertain' : 'succeeded',
+        summary: `[Mock] Continued from ${taskId}; ${completed}/${steps.length} step(s) returned.`,
         updated_at: now,
+        result_summary: '[Mock] A continued step returned.',
+        parent_task_id: taskId,
+        error_category: paused ? 'WORKFLOW_STEP_REVIEW_REQUIRED' : null,
       },
       model_calls: {
-        used: steps.length,
+        used: completed,
         limit: req.max_model_calls ?? 16,
         source: 'CHECKPOINT',
       },
@@ -898,14 +936,16 @@ export class MockCoCoClient implements CoCoClient {
         goal: req.goal,
         steps,
       },
-      completed_steps: steps.length,
+      completed_steps: completed,
       total_steps: steps.length,
       effects_confirmed: false,
       automatic_replay: false,
-      state: 'SUCCEEDED',
+      review_each_step: review,
+      state: paused ? 'UNCERTAIN' : 'SUCCEEDED',
     };
     this.workflows.set(childId, snap);
-    return JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot;
+    this.workflowRequests.set(req.request_id, { taskId: childId, intent: this.workflowIntent(req, taskId) });
+    return { state: 'RUNNING', workflow: JSON.parse(JSON.stringify(snap)) as WorkflowSnapshot };
   }
 
   async cancelWorkflow(taskId: string): Promise<WorkflowSnapshot> {

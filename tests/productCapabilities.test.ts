@@ -35,7 +35,7 @@ describe('Phase-2 CoCo App product capabilities', () => {
 
     // 3. Multi-step workflows launch -> continue -> cancel
     const reqId = '0123456789abcdef0123456789abcdef';
-    const launched = await mock.launchWorkflow({
+    const launch = await mock.launchWorkflow({
       goal: 'Check status and greet',
       steps: ['Read status', 'Show greeting'],
       request_id: reqId,
@@ -43,15 +43,19 @@ describe('Phase-2 CoCo App product capabilities', () => {
       model_profile_id: 'reasoning-pro',
       device_id: 'mock-coco-01',
     });
+    if (launch.state === 'STOP_BYPASSED') throw new Error('Unexpected STOP receipt');
+    const launched = launch.workflow;
     expect(launched.total_steps).toBe(2);
     expect(launched.automatic_replay).toBe(false);
 
-    const continued = await mock.continueWorkflow(launched.task.task_id, {
+    const continuation = await mock.continueWorkflow(launched.task.task_id, {
       goal: 'Check status and greet',
       steps: ['Show greeting'],
       request_id: 'fedcba9876543210fedcba9876543210',
       expected_revision: launched.revision,
     });
+    if (continuation.state === 'STOP_BYPASSED') throw new Error('Unexpected STOP receipt');
+    const continued = continuation.workflow;
     expect(continued.task.status).toBe('succeeded');
 
     // 4. PCM16 voice draft & validated WAV reply speech
@@ -135,6 +139,8 @@ describe('Phase-2 CoCo App product capabilities', () => {
         return new Response(
           JSON.stringify({
             schema_version: 1,
+            state: 'RUNNING',
+            request_id: '22222222222222222222222222222222',
             task: { task_id: 'wf-live-1', status: 'running', summary: null, updated_at: 100 },
             model_calls: { used: 0, limit: 8, source: 'LIVE' },
             requested_profile_id: 'fast-mini',
@@ -222,7 +228,7 @@ describe('Phase-2 CoCo App product capabilities', () => {
       max_model_calls: 8,
       model_profile_id: 'fast-mini',
     });
-    expect(wf.task.task_id).toBe('wf-live-1');
+    expect(wf.state !== 'STOP_BYPASSED' && wf.workflow.task.task_id).toBe('wf-live-1');
 
     // Voice PCM16 draft
     const asr = await client.transcribePcm16Draft(new Uint8Array(3200));

@@ -6,6 +6,12 @@ import {
   readChatCancellation,
   readDisplayObservation,
   readOwnedApprovals,
+  readExactJson,
+  readWorkflowSnapshot,
+  readWorkflowLaunch,
+  readWorkflowCancellation,
+  readRecentWorkflows,
+  validWorkflowTaskId,
   readWithdrawnApproval,
   validApprovalId,
   validChatRequestId,
@@ -55,6 +61,7 @@ import {
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
   type WorkflowLaunchRequest,
+  type WorkflowLaunchReceipt,
   type WorkflowQueryPage,
   type WorkflowQueryRequest,
   type WorkflowRecentList,
@@ -602,58 +609,78 @@ export class HttpCoCoClient implements CoCoClient {
   }
 
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList> {
-    return this.authFetch<WorkflowRecentList>('console', '/api/workflows', { signal });
+    return this.workflowRequest('/api/workflows', { signal }, readRecentWorkflows);
   }
 
-  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
-      return Promise.reject(new Error('Invalid workflow task identity'));
-    }
-    return this.authFetch<WorkflowSnapshot>('console', `/api/workflows/${pathPart(taskId)}`, {
-      signal,
+  private workflowRequest<T>(path: string, init: RequestInit, decode: (value: unknown) => T): Promise<T> {
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', path, init, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Workflow request unavailable', 'WORKFLOW_UNAVAILABLE');
+      }
+      const value = await readExactJson(response, 32768);
+      if (init.signal?.aborted || revision !== this.auth.getRevision('console')) {
+        throw new Error('Workflow request scope changed');
+      }
+      return decode(value);
     });
   }
 
-  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid workflow task identity'));
+    }
+    return this.workflowRequest(`/api/workflows/${pathPart(taskId)}`, { signal }, value => readWorkflowSnapshot(value, taskId));
+  }
+
+  getWorkflowByRequest(requestId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!validChatRequestId(requestId)) return Promise.reject(new Error('Invalid workflow request identity'));
+    return this.workflowRequest(`/api/workflows/requests/${requestId}`, { signal }, value => {
+      const receipt = readWorkflowLaunch(value, requestId);
+      if (receipt.state !== 'RETAINED') throw new Error('Workflow lookup was not confirmed');
+      return receipt.workflow;
+    });
+  }
+
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowLaunchReceipt> {
     if (!validChatRequestId(req.request_id)) {
       return Promise.reject(new Error('Invalid workflow request identity'));
     }
-    return this.authFetch<WorkflowSnapshot>('console', '/api/workflows', {
+    return this.workflowRequest('/api/workflows', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
-    });
+    }, value => readWorkflowLaunch(value, req.request_id));
   }
 
   continueWorkflow(
     taskId: string,
     req: WorkflowContinueRequest,
     signal?: AbortSignal,
-  ): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId) || !validChatRequestId(req.request_id)) {
+  ): Promise<WorkflowLaunchReceipt> {
+    if (!validWorkflowTaskId(taskId) || !validChatRequestId(req.request_id)) {
       return Promise.reject(new Error('Invalid workflow continuation identity'));
     }
-    return this.authFetch<WorkflowSnapshot>(
-      'console',
+    return this.workflowRequest(
       `/api/workflows/${pathPart(taskId)}/continue`,
       {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req),
-      },
+      }, value => readWorkflowLaunch(value, req.request_id),
     );
   }
 
   cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
+    if (!validWorkflowTaskId(taskId)) {
       return Promise.reject(new Error('Invalid workflow task identity'));
     }
-    return this.authFetch<WorkflowSnapshot>(
-      'console',
+    return this.workflowRequest(
       `/api/workflows/${pathPart(taskId)}/cancel`,
-      { method: 'POST', signal },
+      { method: 'POST', signal }, value => readWorkflowCancellation(value, taskId),
     );
   }
 

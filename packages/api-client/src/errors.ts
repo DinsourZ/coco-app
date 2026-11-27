@@ -28,6 +28,9 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       return 'Control context is invalid. Refresh device state before confirming a command.';
     }
     if (error.status === 409) {
+      if (error.errorCode?.startsWith('WORKFLOW_')) {
+        return 'Workflow state changed or is being saved. Refresh its checkpoint before continuing.';
+      }
       if (error.errorCode === 'CONTROL_CONTEXT_STALE') {
         return 'Device connection changed. Refresh device state and confirm the command again.';
       }
