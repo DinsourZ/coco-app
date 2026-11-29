@@ -20,6 +20,8 @@ import {
   validWorkflowTaskId,
   readWithdrawnApproval,
   readWorkflowFinalResult,
+  readMobileDraft,
+  validateMobileRecording,
   validApprovalId,
   validChatRequestId,
   type AccessRole,
@@ -766,6 +768,27 @@ export class HttpCoCoClient implements CoCoClient {
       signal,
       headers: { 'Content-Type': 'audio/pcm;rate=16000;channels=1' },
       body: pcm16Mono16k as unknown as BodyInit,
+    });
+  }
+
+  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription> {
+    validateMobileRecording(m4a);
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/voice/transcribe/mobile', {
+      method: 'POST', signal, headers: { 'Content-Type': 'audio/mp4' }, body: m4a as unknown as BodyInit,
+    }, async response => {
+      if (!response.ok) {
+        let code: string | undefined;
+        try {
+          const value = await readExactJson(response, 4096) as { detail?: { error_code?: unknown } };
+          const candidate = value?.detail?.error_code;
+          if (typeof candidate === 'string' && /^ASR_[A-Z_]{1,48}$/.test(candidate)) code = candidate;
+        } catch { /* Fixed operator-safe error below. */ }
+        throw new ApiError(response.status, 'Voice draft unavailable', code);
+      }
+      const value = await readExactJson(response, 32768);
+      if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Voice draft scope changed');
+      return readMobileDraft(value);
     });
   }
 

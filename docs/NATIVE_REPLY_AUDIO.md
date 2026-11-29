@@ -41,12 +41,14 @@ cache file; the first playback after restart cleans up to 64 matching orphan
 files without deleting files still owned by another pending player. Deletion
 failures are reported as a failed lifecycle rather than a successful completion.
 There is no transcript/audio export, external-storage access or background player.
-The playback-only plugin disables microphone permission; Android external-storage
-and microphone permissions are blocked in native configuration.
+Playback does not request microphone permission. The separate explicit
+[voice draft recorder](NATIVE_VOICE_INPUT.md) owns that prompt. Playback and
+capture serialize native session setup and cleanup through a shared audio lease;
+Android external-storage access remains blocked.
 
 Targeted checks cover PCM/bounds/Unicode, sequential ownership, late cancellation,
 native adapter events and file/player cleanup using synthetic fixtures. Native
 configuration and TypeScript are checked separately. No phone speaker quality,
 Bluetooth/headphone route, call interruption or physical-device acceptance is
-claimed by these software checks. Native microphone capture and APNs/FCM remain
-separate unfinished capabilities.
+claimed by these software checks. Continuous voice calls and APNs/FCM remain
+unfinished capabilities; bounded microphone drafts now have software bindings.

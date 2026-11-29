@@ -2,6 +2,7 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import * as FileSystem from 'expo-file-system';
 import { generateChatRequestId, replyAudioBase64, validateReplyWav, type VoiceSpeechWavResult } from '@coco/protocol';
 import type { PreparedReplySpeech } from './replySpeech';
+import { acquireNativeAudio } from './nativeAudioLease';
 
 let cacheReady: Promise<string> | null = null;
 const liveFiles = new Set<string>();
@@ -24,14 +25,13 @@ function replyCache(): Promise<string> {
 
 export async function prepareNativeReplySpeech(audio: VoiceSpeechWavResult, signal: AbortSignal): Promise<PreparedReplySpeech> {
   const metadata = validateReplyWav(audio.audio);
-  const check = () => { if (signal.aborted) throw new Error('Speech cancelled'); };
-  check();
-  const directory = await replyCache(); check();
-  await setAudioModeAsync({ playsInSilentMode: false, allowsRecording: false, shouldPlayInBackground: false,
-    shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
-  check();
-  const path = `${directory}speech-${generateChatRequestId()}.wav`;
-  liveFiles.add(path);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  if (signal.aborted) controller.abort();
+  const check = () => { if (controller.signal.aborted) throw new Error('Speech cancelled'); };
+  let releaseLease: (() => void) | null = null, ready = false;
+  let path: string | null = null;
   let player: AudioPlayer | null = null, released: Promise<void> | null = null;
   let rejectPlayback: ((error: Error) => void) | null = null;
   const dispose = (): Promise<void> => {
@@ -43,17 +43,30 @@ export async function prepareNativeReplySpeech(audio: VoiceSpeechWavResult, sign
       try { player.release(); } catch { /* Deleting this owner's file still follows. */ }
       player = null;
     }
-    released = FileSystem.deleteAsync(path, { idempotent: true })
+    released = (path ? FileSystem.deleteAsync(path, { idempotent: true }) : Promise.resolve())
       .catch(() => { cacheReady = null; throw new Error('Audio cleanup failed'); })
-      .finally(() => { liveFiles.delete(path); });
+      .finally(() => {
+        if (path) liveFiles.delete(path);
+        signal.removeEventListener('abort', cancel);
+        releaseLease?.();
+      });
     return released;
   };
+  controller.signal.addEventListener('abort', () => { if (ready) void dispose().catch(() => {}); }, { once: true });
   try {
+    releaseLease = await acquireNativeAudio(controller); check();
+    const directory = await replyCache(); check();
+    await setAudioModeAsync({ playsInSilentMode: false, allowsRecording: false, shouldPlayInBackground: false,
+      shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
+    check();
+    path = `${directory}speech-${generateChatRequestId()}.wav`;
+    liveFiles.add(path);
     await FileSystem.writeAsStringAsync(path, replyAudioBase64(audio.audio), { encoding: FileSystem.EncodingType.Base64 });
     check();
     player = createAudioPlayer({ uri: path }, 100);
     player.loop = false;
     check();
+    ready = true;
     return {
       dispose,
       play: (playSignal, onPlaying) => new Promise<void>((resolve, reject) => {

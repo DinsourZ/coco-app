@@ -1045,6 +1045,10 @@ export class MockCoCoClient implements CoCoClient {
     return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
   }
 
+  async transcribeMobileDraft(): Promise<VoiceDraftTranscription> {
+    throw new ApiError(501, 'Microphone recognition requires Live Mode', 'ASR_UNAVAILABLE');
+  }
+
   async transcribePcm16Draft(pcm16Mono16k: Uint8Array): Promise<VoiceDraftTranscription> {
     if (pcm16Mono16k.byteLength < 3200 || pcm16Mono16k.byteLength % 2 !== 0) {
       throw new ApiError(422, 'Invalid PCM16 buffer', 'ASR_AUDIO_FORMAT');

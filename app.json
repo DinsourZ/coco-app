@@ -8,7 +8,7 @@
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "plugins": [
-      ["expo-audio", { "microphonePermission": false }]
+      ["expo-audio", { "microphonePermission": "Allow CoCo to record a short voice draft when you tap Record." }]
     ],
     "icon": "./assets/icon.png",
     "splash": {
@@ -35,7 +35,6 @@
         "android.permission.INTERNET"
       ],
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"
       ]

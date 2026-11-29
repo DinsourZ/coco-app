@@ -13,3 +13,4 @@ export * from './aiUsage';
 export * from './taskTrace';
 export * from './workflowResult';
 export * from './aecObservation';
+export * from './mobileVoice';

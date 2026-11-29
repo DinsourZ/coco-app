@@ -25,6 +25,7 @@ import {
 import { ToolCallCard } from '../components/ToolCallCard';
 import { ReplySpeechButton } from '../components/ReplySpeechButton';
 import { AiUsageReadout } from '../components/AiUsageReadout';
+import { NativeVoiceInput } from '../components/NativeVoiceInput';
 import { stopReplySpeech } from '../audio/replySpeech';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
@@ -411,6 +412,7 @@ export function ChatScreen() {
           style={styles.toolbarBtn}
           onPress={() => {
             setConversationId(undefined);
+            setVoiceOpen(false);
             setTranscriptMeta(null);
             setMessages([]);
             setNotice(null);
@@ -444,13 +446,12 @@ export function ChatScreen() {
       {voiceOpen ? (
         <View style={styles.historyBox}>
           <View style={styles.historyHeader}>
-            <Text style={styles.historyTitle}>Progressive Voice Draft (Draft-Only)</Text>
+            <Text style={styles.historyTitle}>Voice Draft</Text>
             {voiceBusy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
           </View>
-          <Text style={styles.mutedText}>
-            Native OS mic capture remains TODO (expo-audio). Exercise the live owner-scoped
-            /api/voice/transcribe/sessions pipeline below — drafts never auto-send chat or tools:
-          </Text>
+          <NativeVoiceInput key={conversationId ?? 'new'} onUseDraft={setInput} disabled={sending || voiceSessionId !== null} />
+          {mode === 'mock' ? <>
+          <Text style={styles.mutedText}>Synthetic PCM session demo</Text>
           <View style={styles.profileBar}>
             {!voiceSessionId ? (
               <Pressable
@@ -515,6 +516,7 @@ export function ChatScreen() {
               </Pressable>
             </View>
           ) : null}
+          </> : null}
         </View>
       ) : null}
 

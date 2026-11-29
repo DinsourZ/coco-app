@@ -115,3 +115,14 @@ Request state, tool outcome, retained approval decisions and physical device
 effects remain distinct. Retention gaps, unavailable storage and missing final
 outcomes are explicit. The drawer has no approve/retry/execute operation;
 authorized decisions remain in the existing Approvals tab.
+
+## Native mobile voice drafts
+
+`POST /api/voice/transcribe/mobile`: Console-authenticated raw `audio/mp4`
+(AAC/M4A), at most 131,072 bytes. Uses the existing
+`VoiceDraftTranscription` response; byte count/duration describe decoded mono
+16-kHz PCM16 (at most 262,144 bytes, 8.192 seconds). No automatic AI/tool action.
+`ASR_DECODER_UNAVAILABLE` identifies an unprovisioned decoder; ASR availability,
+stale language/identity, upload, decode and recognition errors remain explicit.
+Native capture limit is seven seconds to leave codec padding headroom. The
+client validates facts, rejects stale credentials, and stages text for review.

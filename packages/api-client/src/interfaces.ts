@@ -161,6 +161,7 @@ export interface CoCoClient {
   taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace>;
 
   // Private bounded voice draft ASR & validated WAV speech synthesis
+  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription>;
   transcribePcm16Draft(
     pcm16Mono16k: Uint8Array,
     signal?: AbortSignal,
@@ -262,7 +263,7 @@ export interface CoCoClient {
 /**
  * Phase-2 unimplemented mobile capability placeholders.
  * Explicitly marked as `not_implemented` so UI and downstream agents never
- * misrepresent voice capture or push notifications as ready.
+ * misrepresent remaining mobile capabilities as ready.
  */
 export interface UnimplementedCapabilityDescriptor {
   readonly capability: 'mobile_voice_input' | 'mobile_audio_playback' | 'push_notifications';
@@ -271,11 +272,6 @@ export interface UnimplementedCapabilityDescriptor {
 }
 
 export const PHASE1_UNIMPLEMENTED_CAPABILITIES: readonly UnimplementedCapabilityDescriptor[] = [
-  {
-    capability: 'mobile_voice_input',
-    status: 'not_implemented',
-    todo: 'TODO(phase-2): Bind native microphone capture and streaming ASR transport once mobile audio permissions and backend mobile voice ingress are approved.',
-  },
   {
     capability: 'push_notifications',
     status: 'not_implemented',
