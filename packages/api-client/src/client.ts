@@ -7,8 +7,23 @@ import {
   readChatCancellation,
   readDisplayObservation,
   readOwnedApprovals,
+  readExactJson,
+  readWorkflowSnapshot,
+  readWorkflowLaunch,
+  readWorkflowCancellation,
+  readRecentWorkflows,
+  readSentinelNotices,
+  readReplyWav,
+  readAiTurnUsage,
+  readTaskTrace,
+  validTaskTraceId,
+  validWorkflowTaskId,
   readWithdrawnApproval,
   readWorkflowFinalResult,
+  readMobileDraft,
+  readMobileVoiceAvailability,
+  type MobileVoiceAvailability,
+  validateMobileRecording,
   validApprovalId,
   validChatRequestId,
   type AccessRole,
@@ -51,6 +66,7 @@ import {
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type StoreCoverageSummary,
+  type TaskTrace,
   type TimelineSource,
   type UnifiedTimelineResponse,
   type VoiceDraftSessionInfo,
@@ -61,6 +77,7 @@ import {
   type WorkflowContinueRequest,
   type WorkflowFinalResult,
   type WorkflowLaunchRequest,
+  type WorkflowLaunchReceipt,
   type WorkflowQueryPage,
   type WorkflowQueryRequest,
   type WorkflowRecentList,
@@ -277,6 +294,7 @@ export class HttpCoCoClient implements CoCoClient {
     if (options.requestId !== undefined && !validChatRequestId(options.requestId)) {
       return Promise.reject(new Error('Invalid chat request identity'));
     }
+    const revision = this.auth.getRevision('console');
     return this.authFetch<ChatResponse>('console', '/api/chat', {
       method: 'POST',
       signal: options.signal,
@@ -289,6 +307,9 @@ export class HttpCoCoClient implements CoCoClient {
         ...(options.maxModelCalls !== undefined ? { max_model_calls: options.maxModelCalls } : {}),
         ...(conversationId ? { conversation_id: conversationId, remember: true } : {}),
       }),
+    }).then(response => {
+      if (options.signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Chat request scope changed');
+      return { ...response, ai_usage: readAiTurnUsage(response.ai_usage) };
     });
   }
 
@@ -639,15 +660,21 @@ export class HttpCoCoClient implements CoCoClient {
   }
 
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList> {
-    return this.authFetch<WorkflowRecentList>('console', '/api/workflows', { signal });
+    return this.workflowRequest('/api/workflows', { signal }, readRecentWorkflows);
   }
 
-  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
-      return Promise.reject(new Error('Invalid workflow task identity'));
-    }
-    return this.authFetch<WorkflowSnapshot>('console', `/api/workflows/${pathPart(taskId)}`, {
-      signal,
+  private workflowRequest<T>(path: string, init: RequestInit, decode: (value: unknown) => T): Promise<T> {
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', path, init, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Workflow request unavailable', 'WORKFLOW_UNAVAILABLE');
+      }
+      const value = await readExactJson(response, 32768);
+      if (init.signal?.aborted || revision !== this.auth.getRevision('console')) {
+        throw new Error('Workflow request scope changed');
+      }
+      return decode(value);
     });
   }
 
@@ -660,47 +687,75 @@ export class HttpCoCoClient implements CoCoClient {
     }).then((raw) => readWorkflowFinalResult(raw, taskId));
   }
 
-  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+  getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid workflow task identity'));
+    }
+    return this.workflowRequest(`/api/workflows/${pathPart(taskId)}`, { signal }, value => readWorkflowSnapshot(value, taskId));
+  }
+
+  getWorkflowByRequest(requestId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
+    if (!validChatRequestId(requestId)) return Promise.reject(new Error('Invalid workflow request identity'));
+    return this.workflowRequest(`/api/workflows/requests/${requestId}`, { signal }, value => {
+      const receipt = readWorkflowLaunch(value, requestId);
+      if (receipt.state !== 'RETAINED') throw new Error('Workflow lookup was not confirmed');
+      return receipt.workflow;
+    });
+  }
+
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowLaunchReceipt> {
     if (!validChatRequestId(req.request_id)) {
       return Promise.reject(new Error('Invalid workflow request identity'));
     }
-    return this.authFetch<WorkflowSnapshot>('console', '/api/workflows', {
+    return this.workflowRequest('/api/workflows', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
-    });
+    }, value => readWorkflowLaunch(value, req.request_id));
   }
 
   continueWorkflow(
     taskId: string,
     req: WorkflowContinueRequest,
     signal?: AbortSignal,
-  ): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId) || !validChatRequestId(req.request_id)) {
+  ): Promise<WorkflowLaunchReceipt> {
+    if (!validWorkflowTaskId(taskId) || !validChatRequestId(req.request_id)) {
       return Promise.reject(new Error('Invalid workflow continuation identity'));
     }
-    return this.authFetch<WorkflowSnapshot>(
-      'console',
+    return this.workflowRequest(
       `/api/workflows/${pathPart(taskId)}/continue`,
       {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req),
-      },
+      }, value => readWorkflowLaunch(value, req.request_id),
     );
   }
 
   cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot> {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
+    if (!validWorkflowTaskId(taskId)) {
       return Promise.reject(new Error('Invalid workflow task identity'));
     }
-    return this.authFetch<WorkflowSnapshot>(
-      'console',
+    return this.workflowRequest(
       `/api/workflows/${pathPart(taskId)}/cancel`,
-      { method: 'POST', signal },
+      { method: 'POST', signal }, value => readWorkflowCancellation(value, taskId),
     );
+  }
+
+  taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace> {
+    if (!validTaskTraceId(taskId)) return Promise.reject(new Error('Invalid task identity'));
+    const revision = this.auth.getRevision('audit');
+    return this.authFetch('audit', `/api/tools/task-trace/${pathPart(taskId)}`, { signal }, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Task tool records unavailable');
+      }
+      const value = await readExactJson(response, 128 * 1024);
+      if (signal?.aborted || revision !== this.auth.getRevision('audit')) throw new Error('Task trace scope changed');
+      return readTaskTrace(value, taskId);
+    });
   }
 
   transcribePcm16Draft(
@@ -718,11 +773,41 @@ export class HttpCoCoClient implements CoCoClient {
     });
   }
 
+  private mobileVoiceRequest<T>(init: RequestInit, decode: (value: unknown) => T): Promise<T> {
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/voice/transcribe/mobile', init, async response => {
+      if (!response.ok) {
+        let code: string | undefined;
+        try {
+          const value = await readExactJson(response, 4096) as { detail?: { error_code?: unknown } };
+          const candidate = value?.detail?.error_code;
+          if (typeof candidate === 'string' && /^ASR_[A-Z_]{1,48}$/.test(candidate)) code = candidate;
+        } catch { /* Fixed operator-safe error below. */ }
+        throw new ApiError(response.status, 'Voice draft unavailable', code);
+      }
+      const value = await readExactJson(response, 32768);
+      if (init.signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Voice draft scope changed');
+      return decode(value);
+    });
+  }
+
+  mobileVoiceAvailability(signal?: AbortSignal): Promise<MobileVoiceAvailability> {
+    return this.mobileVoiceRequest({ signal }, readMobileVoiceAvailability);
+  }
+
+  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription> {
+    validateMobileRecording(m4a);
+    return this.mobileVoiceRequest({ method: 'POST', signal, headers: { 'Content-Type': 'audio/mp4' },
+      body: m4a as unknown as BodyInit }, readMobileDraft);
+  }
+
   fetchReplySpeechWav(
     text: string,
     language?: 'zh-CN' | 'en-US',
     signal?: AbortSignal,
   ): Promise<VoiceSpeechWavResult> {
+    if (!text.trim() || Array.from(text).length > 2000) return Promise.reject(new Error('Invalid speech text'));
+    const revision = this.auth.getRevision('console');
     return this.authFetch<VoiceSpeechWavResult>(
       'console',
       '/api/voice/speech',
@@ -737,24 +822,12 @@ export class HttpCoCoClient implements CoCoClient {
       },
       async (response) => {
         if (!response.ok) {
-          await parseJsonOrThrow(response);
+          void response.body?.cancel?.().catch(() => {});
+          throw new ApiError(response.status, 'Reply speech unavailable');
         }
-        const buf = new Uint8Array(await response.arrayBuffer());
-        const validRiffHeader =
-          buf.byteLength >= 44 &&
-          buf[0] === 0x52 &&
-          buf[1] === 0x49 &&
-          buf[2] === 0x46 &&
-          buf[3] === 0x46;
-        const langHeader = response.headers.get('X-CoCo-Language');
-        const genRaw = response.headers.get('X-CoCo-Voice-Generation');
-        const generation = genRaw && /^\d+$/.test(genRaw) ? Number(genRaw) : null;
-        return {
-          byteLength: buf.byteLength,
-          language: langHeader,
-          generation,
-          validRiffHeader,
-        };
+        const audio = await readReplyWav(response);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Reply speech scope changed');
+        return audio;
       },
     );
   }
@@ -946,8 +1019,15 @@ export class HttpCoCoClient implements CoCoClient {
   }
 
   sentinelNotifications(signal?: AbortSignal): Promise<SentinelNoticeFeed> {
-    return this.authFetch<SentinelNoticeFeed>('console', '/api/sentinel/v1/notifications', {
-      signal,
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/sentinel/v1/notifications', { signal }, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Device alerts unavailable');
+      }
+      const data = await readExactJson(response, 512 * 1024);
+      if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Device alert scope changed');
+      return readSentinelNotices(data);
     });
   }
 

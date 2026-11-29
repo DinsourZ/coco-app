@@ -14,6 +14,7 @@ import {
 import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
+  type AiTurnUsage,
   type AiProfileSummary,
   type ChatHistoryContextStatus,
   type CompanionMemoryItem,
@@ -22,6 +23,10 @@ import {
   type ToolCallRecord,
 } from '@coco/protocol';
 import { ToolCallCard } from '../components/ToolCallCard';
+import { ReplySpeechButton } from '../components/ReplySpeechButton';
+import { AiUsageReadout } from '../components/AiUsageReadout';
+import { NativeVoiceInput } from '../components/NativeVoiceInput';
+import { stopReplySpeech } from '../audio/replySpeech';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
 
@@ -32,6 +37,8 @@ interface ChatMessageItem {
   toolCalls?: ToolCallRecord[];
   backend?: string;
   modelCalls?: { used: number; limit: number } | null;
+  aiUsage?: AiTurnUsage | null;
+  profileId?: string | null;
 }
 
 export function ChatScreen() {
@@ -75,6 +82,11 @@ export function ChatScreen() {
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const mounted = useRef(true), clientRef = useRef(client); clientRef.current = client;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; abortRef.current?.abort(); };
+  }, []);
   const voiceSessionRef = useRef<string | null>(null);
   voiceSessionRef.current = voiceSessionId;
 
@@ -163,20 +175,9 @@ export function ChatScreen() {
     }
   };
 
-  const handleFetchSpeechWav = async (text: string) => {
-    if (!client) return;
-    try {
-      const wav = await client.fetchReplySpeechWav(text);
-      setNotice(
-        `Validated reply WAV (${wav.byteLength} bytes, lang=${wav.language ?? 'auto'}, RIFF=${String(wav.validRiffHeader)}). Native speaker output remains TODO until expo-audio is linked.`,
-      );
-    } catch (err) {
-      setError(operatorErrorMessage(err, 'Reply speech WAV synthesis unavailable.'));
-    }
-  };
-
   const handleOpenVoiceSession = async () => {
     if (!client || voiceBusy) return;
+    stopReplySpeech();
     setVoiceBusy(true);
     setError(null);
     try {
@@ -302,7 +303,7 @@ export function ChatScreen() {
 
   const handleSend = async () => {
     const trimmed = input.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || abortRef.current || !mounted.current || authStore.getRevision() !== authRevision) return;
     if (!client) {
       setError('Configure a valid HTTPS backend URL in Settings or switch to Mock Mode.');
       return;
@@ -314,6 +315,9 @@ export function ChatScreen() {
 
     const requestId = generateChatRequestId();
     const controller = new AbortController();
+    const revision = authStore.getRevision(), source = client;
+    const current = () => mounted.current && abortRef.current === controller
+      && authStore.getRevision() === revision && clientRef.current === source;
     abortRef.current = controller;
     setActiveRequestId(requestId);
     setSending(true);
@@ -333,6 +337,7 @@ export function ChatScreen() {
         maxModelCalls,
         signal: controller.signal,
       });
+      if (!current() || controller.signal.aborted) return;
       setConversationId(resp.conversation_id);
       setMessages((prev) => [
         ...prev,
@@ -343,9 +348,13 @@ export function ChatScreen() {
           toolCalls: resp.tool_calls,
           backend: resp.ai_backend,
           modelCalls: resp.model_calls ?? null,
+          aiUsage: resp.ai_usage ?? null,
+          profileId: typeof resp.ai_profile_id === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.exec(resp.ai_profile_id)?.[0] === resp.ai_profile_id
+            ? resp.ai_profile_id : null,
         },
       ]);
     } catch (err) {
+      if (!current()) return;
       if (controller.signal.aborted) {
         setNotice(
           'Request connection aborted locally. Already-executed side effects or pending approvals are NOT automatically rolled back.',
@@ -354,10 +363,12 @@ export function ChatScreen() {
         setError(operatorErrorMessage(err, 'Chat request failed.'));
       }
     } finally {
-      abortRef.current = null;
-      setActiveRequestId(null);
-      setSending(false);
-      setCancelling(false);
+      if (current()) {
+        abortRef.current = null;
+        setActiveRequestId(null);
+        setSending(false);
+        setCancelling(false);
+      }
     }
   };
 
@@ -401,6 +412,7 @@ export function ChatScreen() {
           style={styles.toolbarBtn}
           onPress={() => {
             setConversationId(undefined);
+            setVoiceOpen(false);
             setTranscriptMeta(null);
             setMessages([]);
             setNotice(null);
@@ -434,13 +446,12 @@ export function ChatScreen() {
       {voiceOpen ? (
         <View style={styles.historyBox}>
           <View style={styles.historyHeader}>
-            <Text style={styles.historyTitle}>Progressive Voice Draft (Draft-Only)</Text>
+            <Text style={styles.historyTitle}>Voice Draft</Text>
             {voiceBusy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
           </View>
-          <Text style={styles.mutedText}>
-            Native OS mic capture remains TODO (expo-audio). Exercise the live owner-scoped
-            /api/voice/transcribe/sessions pipeline below — drafts never auto-send chat or tools:
-          </Text>
+          <NativeVoiceInput key={conversationId ?? 'new'} onUseDraft={setInput} disabled={sending || voiceSessionId !== null} />
+          {mode === 'mock' ? <>
+          <Text style={styles.mutedText}>Synthetic PCM session demo</Text>
           <View style={styles.profileBar}>
             {!voiceSessionId ? (
               <Pressable
@@ -505,6 +516,7 @@ export function ChatScreen() {
               </Pressable>
             </View>
           ) : null}
+          </> : null}
         </View>
       ) : null}
 
@@ -692,7 +704,7 @@ export function ChatScreen() {
             >
               {item.role === 'user'
                 ? 'You'
-                : `CoCo (${item.backend ?? 'assistant'}${
+                : `CoCo (${item.backend ?? 'assistant'}${item.profileId ? ` · ${item.profileId}` : ''}${
                     item.modelCalls ? ` · calls ${item.modelCalls.used}/${item.modelCalls.limit}` : ''
                   })`}
             </Text>
@@ -707,14 +719,8 @@ export function ChatScreen() {
             {item.toolCalls?.map((call, idx) => (
               <ToolCallCard key={`${item.id}-tc-${idx}`} call={call} />
             ))}
-            {item.role === 'assistant' ? (
-              <Pressable
-                style={styles.speechLink}
-                onPress={() => void handleFetchSpeechWav(item.content)}
-              >
-                <Text style={styles.speechLinkText}>Fetch Speech WAV</Text>
-              </Pressable>
-            ) : null}
+            {item.backend === 'openai_compatible' ? <AiUsageReadout usage={item.aiUsage} /> : null}
+            {item.role === 'assistant' ? <ReplySpeechButton text={item.content} /> : null}
           </View>
         )}
       />
@@ -815,8 +821,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textPrimary,
   },
-  speechLink: { alignSelf: 'flex-start', paddingTop: 4 },
-  speechLinkText: { fontSize: 11, fontWeight: '700', color: colors.accentDark },
   historyBox: {
     backgroundColor: colors.surface,
     borderBottomWidth: 1,

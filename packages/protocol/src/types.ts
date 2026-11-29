@@ -405,7 +405,32 @@ export interface WorkflowSnapshot {
   automatic_replay: boolean;
   state?: string;
   cancellation_requested?: boolean;
+  review_each_step?: boolean;
+  tool_activity?: {
+    sequence: number;
+    tool: string;
+    status: 'requested' | 'executed' | 'sent' | 'pending_approval' | 'blocked' | 'failed';
+    step_index: number;
+    round_index: number;
+    source: 'LIVE' | 'CHECKPOINT';
+  } | null;
+  model_usage?: {
+    provider_calls: number;
+    reported_calls: number;
+    prompt_tokens: number | null;
+    completion_tokens: number | null;
+    total_tokens: number | null;
+    overflow: false;
+    coverage: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
+    source: 'LIVE' | 'CHECKPOINT';
+    scope: 'WORKFLOW_RESPONSES';
+    accounting: 'PROVIDER_REPORTED';
+  } | null;
 }
+
+export type WorkflowLaunchReceipt =
+  | { state: 'RUNNING' | 'RETAINED'; workflow: WorkflowSnapshot }
+  | { state: 'STOP_BYPASSED' };
 
 export interface WorkflowLaunchRequest {
   goal: string;
@@ -415,6 +440,7 @@ export interface WorkflowLaunchRequest {
   max_model_calls?: number;
   model_profile_id?: string | null;
   device_id?: string | null;
+  review_each_step?: boolean;
 }
 
 export interface WorkflowContinueRequest extends WorkflowLaunchRequest {
@@ -433,7 +459,11 @@ export interface VoiceDraftTranscription {
 }
 
 export interface VoiceSpeechWavResult {
+  audio: Uint8Array;
   byteLength: number;
+  durationMs: number;
+  sampleRate: number;
+  channels: 1 | 2;
   language: string | null;
   generation: number | null;
   validRiffHeader: boolean;

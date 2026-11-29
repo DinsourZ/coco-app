@@ -25,6 +25,7 @@ import type {
   LanguageSettings,
   MotionAction,
   MotionCommandResponse,
+  MobileVoiceAvailability,
   OperationsReadinessReport,
   OperatorIdentityInfo,
   OwnedApproval,
@@ -36,6 +37,7 @@ import type {
   SentinelNoticeFeed,
   ServerNoticeReceipts,
   StoreCoverageSummary,
+  TaskTrace,
   TimelineSource,
   UnifiedTimelineResponse,
   VoiceDraftSessionInfo,
@@ -46,6 +48,7 @@ import type {
   WorkflowContinueRequest,
   WorkflowFinalResult,
   WorkflowLaunchRequest,
+  WorkflowLaunchReceipt,
   WorkflowQueryPage,
   WorkflowQueryRequest,
   WorkflowRecentList,
@@ -148,15 +151,19 @@ export interface CoCoClient {
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
   getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
   workflowResult(taskId: string, signal?: AbortSignal): Promise<WorkflowFinalResult>;
-  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  getWorkflowByRequest(requestId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowLaunchReceipt>;
   continueWorkflow(
     taskId: string,
     req: WorkflowContinueRequest,
     signal?: AbortSignal,
-  ): Promise<WorkflowSnapshot>;
+  ): Promise<WorkflowLaunchReceipt>;
   cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace>;
 
   // Private bounded voice draft ASR & validated WAV speech synthesis
+  mobileVoiceAvailability(signal?: AbortSignal): Promise<MobileVoiceAvailability>;
+  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription>;
   transcribePcm16Draft(
     pcm16Mono16k: Uint8Array,
     signal?: AbortSignal,
@@ -258,7 +265,7 @@ export interface CoCoClient {
 /**
  * Phase-2 unimplemented mobile capability placeholders.
  * Explicitly marked as `not_implemented` so UI and downstream agents never
- * misrepresent voice capture, audio playback, or push notifications as ready.
+ * misrepresent remaining mobile capabilities as ready.
  */
 export interface UnimplementedCapabilityDescriptor {
   readonly capability: 'mobile_voice_input' | 'mobile_audio_playback' | 'push_notifications';
@@ -267,16 +274,6 @@ export interface UnimplementedCapabilityDescriptor {
 }
 
 export const PHASE1_UNIMPLEMENTED_CAPABILITIES: readonly UnimplementedCapabilityDescriptor[] = [
-  {
-    capability: 'mobile_voice_input',
-    status: 'not_implemented',
-    todo: 'TODO(phase-2): Bind native microphone capture and streaming ASR transport once mobile audio permissions and backend mobile voice ingress are approved.',
-  },
-  {
-    capability: 'mobile_audio_playback',
-    status: 'not_implemented',
-    todo: 'TODO(phase-2): Implement native TTS/pack audio playback via expo-av / expo-audio with interruption handling.',
-  },
   {
     capability: 'push_notifications',
     status: 'not_implemented',

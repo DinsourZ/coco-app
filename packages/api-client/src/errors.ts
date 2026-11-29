@@ -18,6 +18,14 @@ export class ApiError extends Error {
 
 export function operatorErrorMessage(error: unknown, fallback = 'Request failed.'): string {
   if (error instanceof ApiError) {
+    if (error.errorCode?.startsWith('ASR_')) {
+      if (error.errorCode === 'ASR_DECODER_UNAVAILABLE') return 'Phone recording support is unavailable on this backend. Enable the mobile audio decoder.';
+      if (error.errorCode === 'ASR_UNAVAILABLE') return 'Speech recognition is unavailable. Check the server voice setup.';
+      if (error.errorCode === 'ASR_AUDIO_TOO_LARGE') return 'Recording is too long or too large. Record a shorter message.';
+      if (error.errorCode === 'ASR_EMPTY') return 'No speech was recognized. Record again when ready.';
+      if (error.errorCode === 'ASR_STALE') return 'Voice session changed. Record again when ready.';
+      return 'Voice draft unavailable. Record again when ready.';
+    }
     if (error.status === 401 || error.status === 403) {
       return 'Access denied — check the role-specific in-memory token.';
     }
@@ -28,6 +36,9 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       return 'Control context is invalid. Refresh device state before confirming a command.';
     }
     if (error.status === 409) {
+      if (error.errorCode?.startsWith('WORKFLOW_')) {
+        return 'Workflow state changed or is being saved. Refresh its checkpoint before continuing.';
+      }
       if (error.errorCode === 'CONTROL_CONTEXT_STALE') {
         return 'Device connection changed. Refresh device state and confirm the command again.';
       }

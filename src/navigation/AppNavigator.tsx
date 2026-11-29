@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { WorkflowSnapshot } from '@coco/protocol';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { EmergencyStopBar } from '../components/EmergencyStopBar';
+import { DeviceAlertStrip } from '../components/DeviceAlertStrip';
+import { WorkflowActivityStrip } from '../components/WorkflowActivityStrip';
+import { useCoCo } from '../context/CoCoContext';
 import { ApprovalsScreen } from '../screens/ApprovalsScreen';
 import { ChatScreen } from '../screens/ChatScreen';
 import { DevicesScreen } from '../screens/DevicesScreen';
@@ -23,15 +27,40 @@ const TABS: ReadonlyArray<{ id: AppTab; label: string }> = [
 
 export function AppNavigator() {
   const [activeTab, setActiveTab] = useState<AppTab>('chat');
+  const { setSelectedDeviceId, client, authStore, mode, authRevision } = useCoCo();
+  const revision = authStore.getRevision();
+  const connection = useRef(client); connection.current = client;
+  const [followed, setFollowed] = useState<{ client: typeof client; mode: typeof mode; revision: number; snapshot: WorkflowSnapshot } | null>(null);
+  const [workflowOpen, setWorkflowOpen] = useState(0);
+  const snapshot = followed?.client === client && followed.mode === mode && followed.revision === revision ? followed.snapshot : null;
+  useEffect(() => {
+    setFollowed(value => value?.client === client && value.mode === mode && value.revision === revision ? value : null);
+  }, [client, mode, revision]);
+  const watch = useCallback((snapshot: WorkflowSnapshot) => {
+    if (connection.current === client && authStore.getRevision() === revision) setFollowed({ client, mode, revision, snapshot });
+  }, [client, mode, authStore, revision]);
+  const observe = useCallback((snapshot: WorkflowSnapshot) => {
+    if (connection.current !== client || authStore.getRevision() !== revision) return;
+    setFollowed(value => value?.client === client && value.revision === revision && value.snapshot.task.task_id === snapshot.task.task_id
+      ? { ...value, snapshot } : value);
+  }, [client, authStore, revision]);
 
   return (
     <View style={styles.root}>
       <ConnectionBanner />
       <EmergencyStopBar />
+      <DeviceAlertStrip onOpenDevice={deviceId => { setSelectedDeviceId(deviceId); setActiveTab('devices'); }} />
+      {snapshot ? <WorkflowActivityStrip key={`${authRevision}:${mode}:${snapshot.task.task_id}`} snapshot={snapshot} suspended={activeTab === 'workflows'}
+        onObservation={observe} onOpen={() => {
+          if (connection.current === client && authStore.getRevision() === revision) { setWorkflowOpen(value => value + 1); setActiveTab('workflows'); }
+        }} onDismiss={() => {
+          if (connection.current === client && authStore.getRevision() === revision) setFollowed(null);
+        }} /> : null}
 
       <View style={styles.body}>
         {activeTab === 'chat' ? <ChatScreen /> : null}
-        {activeTab === 'workflows' ? <WorkflowsScreen /> : null}
+        {activeTab === 'workflows' ? <WorkflowsScreen key={workflowOpen} initialWorkflow={snapshot}
+          watchedTaskId={snapshot?.task.task_id ?? null} onWatch={watch} onObservation={observe} /> : null}
         {activeTab === 'approvals' ? <ApprovalsScreen /> : null}
         {activeTab === 'devices' ? <DevicesScreen /> : null}
         {activeTab === 'pairing' ? <PairingScreen /> : null}

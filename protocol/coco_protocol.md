@@ -50,3 +50,85 @@ Adapted from CoCo OS `protocol/coco_protocol.md` (`integration/coco-full-recover
    Invalid or missing auth closes the socket with WebSocket policy violation (`1008`).
 3. Send keepalive `{"type": "ping"}` every 30 seconds (well within backend `app_ws_idle_timeout_s`, default 300s). Server responds with `{"type": "pong"}`.
 4. Server pushes live updates such as `app.device_update`, `settings.language.changed`, and `app.approval_update`. See [`schemas/app_message.schema.json`](./schemas/app_message.schema.json).
+
+## Native workflow progress and recovery
+
+The Workflows tab reads `GET /api/workflows/{task_id}` after owner-only socket
+hints, with a foreground-only 2.5-second fallback for admitted/running tasks.
+Reads coalesce and do not overlap; identity/backend changes discard the previous
+view and late results. Backgrounding cancels local reads, not server-owned work.
+
+The detail view shows the saved response, step progress, declared/requested model,
+optional `tool_activity` and `model_usage`. LIVE and CHECKPOINT observations stay
+distinct. Reported Token counts exclude unknown billing; a returned tool never
+asserts a physical effect. Older servers without these optional fields remain
+readable. An optional `review_each_step: true` request requires a backend that
+supports per-step review; it is omitted when off. Rejection never triggers a
+fallback launch with weaker settings. Continuations preserve enabled review and
+require explicit review of a `doing` step at the displayed revision.
+
+Launch/continuation results distinguish RUNNING, RETAINED and STOP_BYPASSED.
+STOP has no fabricated task. On an ambiguous receipt, the tab blocks new work
+and offers `GET /api/workflows/requests/{request_id}` without resubmission. This
+lookup requires backend request-identity support; unavailable/evicted history
+cannot prove no effect. The pending correlation remains in page memory only;
+no bearer, draft or request intent is persisted on the phone.
+
+## Foreground device alerts
+
+The global, opt-in alert strip uses the existing Console-authenticated
+`GET /api/sentinel/v1/notifications` feed. One read at a time, a 10-second local
+deadline and a 15-second refresh delay bound foreground work. Backgrounding,
+pausing monitoring, changing backend/account and unmounting abort the read and
+discard late data. It introduces no new server store or device command.
+
+The displayed count is active facts in the bounded retained feed, independent
+of read/acknowledgment receipts. Critical facts sort before warnings; resolved
+facts are excluded. Expand to inspect up to 20 facts and open a currently known
+device. NO_STORAGE and failed reads never become a healthy zero count. This is
+an in-app foreground view; APNs/FCM delivery remains a separate capability.
+
+## Per-turn Chat usage
+
+Live Chat renders optional `ai_usage` (`provider_reported`, `turn_responses`)
+using the existing `AiTurnUsage` contract. It validates bounded profile IDs,
+safe nonnegative counters, profile/aggregate sums and coverage. Missing or
+inconsistent accounting is unavailable, without failing an otherwise valid
+answer. A reported zero remains zero; unreported Token totals remain null.
+Saturated counts are shown as partial lower bounds. These are provider reports,
+not an invoice or a guarantee that failed/internal retries were accounted for.
+Saved transcript text does not acquire invented historical Token counts.
+Credential changes/local cancellation invalidate late replies and accounting;
+an earlier request cannot clear a newer Chat request's local ownership.
+
+## Retained workflow tool records
+
+The workflow detail's tool-record drawer reuses Audit-authorized
+`GET /api/tools/task-trace/{task_id}`. Console ownership grants no implicit Audit
+access. The App adapts the existing CoCo OS `taskTrace` decoder instead of adding
+a trace store or executable workflow representation. Up to 64 steps and a
+128 KiB response are admitted; role changes and a ten-second local deadline
+invalidate late reads. The drawer reads only while open and foregrounded, with
+explicit refresh for later approval observations.
+
+Request state, tool outcome, retained approval decisions and physical device
+effects remain distinct. Retention gaps, unavailable storage and missing final
+outcomes are explicit. The drawer has no approve/retry/execute operation;
+authorized decisions remain in the existing Approvals tab.
+
+## Native mobile voice drafts
+
+`GET /api/voice/transcribe/mobile` reads current configuration and fixed v1
+codec/size/recording limits. `state=CONFIGURED` has `reason=null`; `UNAVAILABLE`
+has `ASR_DECODER_UNAVAILABLE`, `ASR_UNAVAILABLE` or `ASR_BUSY`. `basis` is
+`CONFIGURATION` and `microphone_verified` is always false. The observation
+does not reserve capacity; POST rechecks all availability and ownership.
+
+`POST /api/voice/transcribe/mobile`: Console-authenticated raw `audio/mp4`
+(AAC/M4A), at most 131,072 bytes. Uses the existing
+`VoiceDraftTranscription` response; byte count/duration describe decoded mono
+16-kHz PCM16 (at most 262,144 bytes, 8.192 seconds). No automatic AI/tool action.
+`ASR_DECODER_UNAVAILABLE` identifies an unprovisioned decoder; ASR availability,
+stale language/identity, upload, decode and recognition errors remain explicit.
+Native capture limit is seven seconds to leave codec padding headroom. The
+client validates facts, rejects stale credentials, and stages text for review.

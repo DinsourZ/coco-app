@@ -4,6 +4,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": false,
     "moduleResolution": "bundler",
+    "module": "esnext",
     "baseUrl": ".",
     "paths": {
       "@coco/protocol": ["packages/protocol/src/index.ts"],
