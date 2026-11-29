@@ -49,6 +49,7 @@ export interface MobilePushRegistrationReceipt {
 }
 
 export interface MobilePushDigest {
+  source_status?: Record<'approvals' | 'sentinel' | 'workflows', 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED'>;
   schema_version: 1;
   generated_at: number;
   delivery_mode: 'FOREGROUND_DIGEST_ONLY' | 'HYBRID_PUSH_AND_DIGEST';

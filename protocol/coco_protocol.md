@@ -132,3 +132,12 @@ does not reserve capacity; POST rechecks all availability and ownership.
 stale language/identity, upload, decode and recognition errors remain explicit.
 Native capture limit is seven seconds to leave codec padding headroom. The
 client validates facts, rejects stale credentials, and stages text for review.
+
+## Foreground notification source coverage
+
+The existing `/api/notifications/push/digest` response can include
+`source_status: {approvals, sentinel, workflows}` with `AVAILABLE`, `UNAVAILABLE`
+or `UNCONFIGURED` values. Each status describes its source read independently;
+an error does not become an available zero count. The inbox treats absence as
+`UNCONFIRMED` for older servers. Counts and bounded record IDs retain their v1
+shape. Navigation re-reads current owner-scoped data; it grants no authority.

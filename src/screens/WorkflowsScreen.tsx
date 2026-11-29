@@ -30,6 +30,7 @@ const toolStatus = {
 };
 
 interface WorkflowScreenProps {
+  initialTaskId?: string | null;
   initialWorkflow?: WorkflowSnapshot | null;
   watchedTaskId?: string | null;
   onWatch?(snapshot: WorkflowSnapshot): void;
@@ -45,7 +46,7 @@ export function WorkflowsScreen(props: WorkflowScreenProps) {
   return <WorkflowSession key={scope.current.version} {...props} />;
 }
 
-function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservation }: WorkflowScreenProps) {
+function WorkflowSession({ initialWorkflow, initialTaskId, watchedTaskId, onWatch, onObservation }: WorkflowScreenProps) {
   const {
     client,
     mode,
@@ -64,7 +65,9 @@ function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservatio
   const [reviewEachStep, setReviewEachStep] = useState(false);
 
   const [recentTasks, setRecentTasks] = useState<WorkflowTaskSummary[]>([]);
-  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(initialWorkflow ?? null);
+  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(
+    initialTaskId && initialWorkflow?.task.task_id !== initialTaskId ? null : initialWorkflow ?? null);
+  const requestedTask = useRef(initialTaskId).current;
   const publish = useRef(onObservation); publish.current = onObservation;
   const [runtimeStatus, setRuntimeStatus] = useState<WorkflowRuntimeStatus | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -202,14 +205,14 @@ function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservatio
       }
       setReadError(null);
       if (selected.current) queuedHint.current = true;
-      else if (recent.tasks.length > 0) {
-        const first = await bounded(controller, signal => client.getWorkflow(recent.tasks[0].task_id, signal));
+      else if (requestedTask || recent.tasks.length > 0) {
+        const first = await bounded(controller, signal => client.getWorkflow(requestedTask ?? recent.tasks[0].task_id, signal));
         if (current() && !controller.signal.aborted && !selected.current) show(first);
       }
     } catch (err) {
       if (current() && foreground.current) setReadError(operatorErrorMessage(err, 'Unable to load workflows.'));
     } finally { finishRead(controller); }
-  }, [client, mode, authStore, current]);
+  }, [client, mode, authStore, current, requestedTask]);
 
   useEffect(() => {
     void loadWorkflows();

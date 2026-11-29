@@ -15,3 +15,4 @@ export * from './workflowResult';
 export * from './aecObservation';
 export * from './mobileVoice';
 export * from './mobilePush';
+export * from './notificationInbox';

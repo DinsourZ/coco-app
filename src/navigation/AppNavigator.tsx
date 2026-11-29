@@ -5,6 +5,7 @@ import { ConnectionBanner } from '../components/ConnectionBanner';
 import { EmergencyStopBar } from '../components/EmergencyStopBar';
 import { DeviceAlertStrip } from '../components/DeviceAlertStrip';
 import { WorkflowActivityStrip } from '../components/WorkflowActivityStrip';
+import { NotificationInbox, type InboxDestination } from '../components/NotificationInbox';
 import { useCoCo } from '../context/CoCoContext';
 import { ApprovalsScreen } from '../screens/ApprovalsScreen';
 import { ChatScreen } from '../screens/ChatScreen';
@@ -32,9 +33,12 @@ export function AppNavigator() {
   const connection = useRef(client); connection.current = client;
   const [followed, setFollowed] = useState<{ client: typeof client; mode: typeof mode; revision: number; snapshot: WorkflowSnapshot } | null>(null);
   const [workflowOpen, setWorkflowOpen] = useState(0);
+  const [workflowDestination, setWorkflowDestination] = useState<{ client: typeof client; revision: number; id: string } | null>(null);
+  const destinationId = workflowDestination?.client === client && workflowDestination.revision === revision ? workflowDestination.id : null;
   const snapshot = followed?.client === client && followed.mode === mode && followed.revision === revision ? followed.snapshot : null;
   useEffect(() => {
     setFollowed(value => value?.client === client && value.mode === mode && value.revision === revision ? value : null);
+    setWorkflowDestination(value => value?.client === client && value.revision === revision ? value : null);
   }, [client, mode, revision]);
   const watch = useCallback((snapshot: WorkflowSnapshot) => {
     if (connection.current === client && authStore.getRevision() === revision) setFollowed({ client, mode, revision, snapshot });
@@ -44,22 +48,34 @@ export function AppNavigator() {
     setFollowed(value => value?.client === client && value.revision === revision && value.snapshot.task.task_id === snapshot.task.task_id
       ? { ...value, snapshot } : value);
   }, [client, authStore, revision]);
+  const openInboxRecord = (destination: InboxDestination) => {
+    if (connection.current !== client || authStore.getRevision() !== revision) return;
+    if (destination.kind === 'workflow') {
+      setWorkflowDestination({ client, revision, id: destination.taskId });
+      setWorkflowOpen(value => value + 1); setActiveTab('workflows');
+    } else if (destination.kind === 'device') { setSelectedDeviceId(destination.deviceId); setActiveTab('devices'); }
+    else setActiveTab('approvals');
+  };
 
   return (
     <View style={styles.root}>
       <ConnectionBanner />
       <EmergencyStopBar />
+      <NotificationInbox onOpen={openInboxRecord} />
       <DeviceAlertStrip onOpenDevice={deviceId => { setSelectedDeviceId(deviceId); setActiveTab('devices'); }} />
       {snapshot ? <WorkflowActivityStrip key={`${authRevision}:${mode}:${snapshot.task.task_id}`} snapshot={snapshot} suspended={activeTab === 'workflows'}
         onObservation={observe} onOpen={() => {
-          if (connection.current === client && authStore.getRevision() === revision) { setWorkflowOpen(value => value + 1); setActiveTab('workflows'); }
+          if (connection.current === client && authStore.getRevision() === revision) {
+            setWorkflowDestination({ client, revision, id: snapshot.task.task_id });
+            setWorkflowOpen(value => value + 1); setActiveTab('workflows');
+          }
         }} onDismiss={() => {
           if (connection.current === client && authStore.getRevision() === revision) setFollowed(null);
         }} /> : null}
 
       <View style={styles.body}>
         {activeTab === 'chat' ? <ChatScreen /> : null}
-        {activeTab === 'workflows' ? <WorkflowsScreen key={workflowOpen} initialWorkflow={snapshot}
+        {activeTab === 'workflows' ? <WorkflowsScreen key={workflowOpen} initialWorkflow={snapshot} initialTaskId={destinationId}
           watchedTaskId={snapshot?.task.task_id ?? null} onWatch={watch} onObservation={observe} /> : null}
         {activeTab === 'approvals' ? <ApprovalsScreen /> : null}
         {activeTab === 'devices' ? <DevicesScreen /> : null}
