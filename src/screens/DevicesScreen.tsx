@@ -10,14 +10,19 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { operatorErrorMessage } from '@coco/api-client';
 import {
+  advanceAecFrontendReport,
+  classifySpeechDelivery,
   readControlContext,
+  receiveAecFrontendReport,
   type DeviceCredential,
   type DeviceInfo,
   type DeviceOtaReadinessSummary,
   type DevicePkiCertificateSummary,
+  type DeviceVoiceHealth,
   type InteractionPresetId,
   type IssuedDeviceCredential,
   type SentinelRuleNotice,
+  type TimedAecFrontendReport,
   type UnifiedTimelineItem,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
@@ -63,6 +68,13 @@ export function DevicesScreen() {
   const [timelineUnread, setTimelineUnread] = useState(0);
   const [sentinelNotices, setSentinelNotices] = useState<SentinelRuleNotice[]>([]);
   const [syncedReceiptKeys, setSyncedReceiptKeys] = useState<Set<string>>(new Set());
+  const [voiceHealth, setVoiceHealth] = useState<DeviceVoiceHealth | null>(null);
+  const [timedAec, setTimedAec] = useState<TimedAecFrontendReport | null>(null);
+
+  const sampleClock = () => ({
+    wallMs: Date.now(),
+    monotonicMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+  });
 
   const makeRuleKey = (ev: SentinelRuleNotice) =>
     JSON.stringify([ev.device_id, ev.event_id, ev.occurrence_count, ev.status]);
@@ -71,8 +83,9 @@ export function DevicesScreen() {
     if (!client) return;
     if (mode === 'live' && !authStore.hasToken('console')) return;
     setGovLoading(true);
+    const requestedAt = sampleClock();
     try {
-      const [tl, pki, ota, notices, receipts] = await Promise.all([
+      const [tl, pki, ota, notices, receipts, vh] = await Promise.all([
         client.deviceTimeline({ deviceId: selectedDeviceId, limit: 25 }).catch(() => null),
         client.devicePkiCertificates(selectedDeviceId ?? undefined).catch(() => null),
         selectedDeviceId
@@ -80,17 +93,33 @@ export function DevicesScreen() {
           : Promise.resolve(null),
         client.sentinelNotifications().catch(() => null),
         client.sentinelNoticeReceipts().catch(() => null),
+        selectedDeviceId
+          ? client.deviceVoiceHealth(selectedDeviceId).catch(() => null)
+          : Promise.resolve(null),
       ]);
+      const receivedAt = sampleClock();
       setTimelineItems(tl?.items ?? []);
       setTimelineUnread(tl?.unacknowledged_count ?? 0);
       setPkiCerts(pki?.certificates ?? []);
       setOtaReadiness(ota);
       setSentinelNotices(notices?.events ?? []);
       setSyncedReceiptKeys(new Set(receipts?.keys ?? []));
+      setVoiceHealth(vh);
+      setTimedAec(
+        vh ? receiveAecFrontendReport(vh.voice.aec_frontend, requestedAt, receivedAt) : null,
+      );
     } finally {
       setGovLoading(false);
     }
   }, [client, mode, authStore, selectedDeviceId]);
+
+  useEffect(() => {
+    if (!govOpen || !timedAec || timedAec.current.freshness !== 'REPORTED') return;
+    const timer = setInterval(() => {
+      setTimedAec((prev) => (prev ? advanceAecFrontendReport(prev, sampleClock()) : null));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [govOpen, timedAec?.requestedAt]);
 
   useEffect(() => {
     if (govOpen) {
@@ -477,9 +506,9 @@ export function DevicesScreen() {
         ))
       )}
 
-      {/* Governance: OTA Readiness, PKI Certificates & Unified Device Timeline */}
+      {/* Governance: OTA Readiness, PKI Certificates, AEC Telemetry & Unified Timeline */}
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>OTA, PKI &amp; Event Timeline</Text>
+        <Text style={styles.sectionTitle}>OTA, PKI, AEC &amp; Event Timeline</Text>
         <Pressable
           style={styles.refreshBtn}
           onPress={() => setGovOpen((prev) => !prev)}
@@ -491,6 +520,43 @@ export function DevicesScreen() {
       {govOpen ? (
         <View style={styles.card}>
           {govLoading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+          {voiceHealth ? (
+            <View style={styles.warnBox}>
+              <Text style={styles.deviceId}>
+                AEC Software Telemetry &amp; Speech Delivery ({voiceHealth.device_id})
+              </Text>
+              {timedAec?.current.freshness === 'REPORTED' && timedAec.current.observation ? (
+                <Text style={styles.metaText}>
+                  Sample: {timedAec.current.observation.mode} (rev{' '}
+                  {timedAec.current.observation.domain_revision}) · filtered=
+                  {timedAec.current.observation.filtered_blocks} · bypassed=
+                  {timedAec.current.observation.bypassed_blocks} · span=
+                  {timedAec.current.observation.aligned_samples}/
+                  {timedAec.current.observation.max_span_samples} · age=
+                  {timedAec.current.report_age_ms ?? '?'}ms
+                </Text>
+              ) : (
+                <Text style={styles.metaText}>
+                  AEC Sample Freshness: {timedAec?.current.freshness ?? 'UNKNOWN'} (stale or
+                  unreported; counters withheld)
+                </Text>
+              )}
+              <Text style={styles.mutedText}>
+                Scope: SOFTWARE_SAMPLE · Duplex: {voiceHealth.voice.duplex_mode ?? 'HALF_DUPLEX'} ·
+                hardware_acoustic_verified=false (not full-duplex room acceptance).
+              </Text>
+              {(voiceHealth.conversation?.turns ?? []).slice(0, 3).map((turn) => {
+                const delivery = classifySpeechDelivery(turn);
+                return (
+                  <Text key={turn.turn_id} style={styles.metaText}>
+                    [{delivery}] {turn.turn_id}: segments{' '}
+                    {turn.tts_segments_played ?? 0}/{turn.tts_segments_dispatched ?? 0} · tools=
+                    {turn.tool_calls === null ? 'UNKNOWN (interrupted)' : turn.tool_calls}
+                  </Text>
+                );
+              })}
+            </View>
+          ) : null}
           {otaReadiness ? (
             <Text style={styles.metaText}>
               OTA ({otaReadiness.channel}): {otaReadiness.verdict} · source=

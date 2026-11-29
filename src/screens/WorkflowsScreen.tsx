@@ -8,10 +8,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { ApiError, operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
   type AiProfileSummary,
+  type WorkflowFinalResult,
   type WorkflowQueryItem,
   type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
@@ -124,6 +126,52 @@ function WorkflowSession() {
     } finally { finishRead(controller); }
   }, [client, current]);
   refreshCurrent.current = refreshProgress;
+  const [finalResult, setFinalResult] = useState<WorkflowFinalResult | null>(null);
+  const [finalResultLoading, setFinalResultLoading] = useState(false);
+  const [finalResultError, setFinalResultError] = useState<string | null>(null);
+  const [resultCopied, setResultCopied] = useState(false);
+  const [resultReloadSeq, setResultReloadSeq] = useState(0);
+
+  const activeTaskId = activeWorkflow?.task.task_id ?? null;
+  const activeTaskStatus = activeWorkflow?.task.status ?? null;
+
+  useEffect(() => {
+    setResultCopied(false);
+    if (!client || !activeTaskId || activeTaskStatus !== 'succeeded') {
+      setFinalResult(null);
+      setFinalResultError(null);
+      setFinalResultLoading(false);
+      return;
+    }
+    if (mode === 'live' && !authStore.hasToken('console')) {
+      setFinalResult(null);
+      setFinalResultError(null);
+      setFinalResultLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setFinalResultLoading(true);
+    setFinalResultError(null);
+    client
+      .workflowResult(activeTaskId, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setFinalResult(res);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setFinalResult(null);
+          setFinalResultError(operatorErrorMessage(err, 'Complete workflow result unavailable.'));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setFinalResultLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [client, mode, authStore, authRevision, activeTaskId, activeTaskStatus, resultReloadSeq]);
 
   const loadWorkflows = useCallback(async () => {
     if (!client || !foreground.current || !current() || read.current) return;
@@ -518,6 +566,72 @@ function WorkflowSession() {
           {activeWorkflow.review_each_step ? <Text style={styles.metaText}>Step review is enabled and inherited by continuations.</Text> : null}
           <TaskToolTrace taskId={activeWorkflow.task.task_id} />
 
+          {activeWorkflow.task.status === 'succeeded' ? (
+            <View style={styles.resultBox}>
+              <View style={styles.headerRow}>
+                <Text style={styles.goalText}>Complete Final Reply (Redacted)</Text>
+                {finalResultLoading ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : null}
+              </View>
+              {finalResult?.state === 'AVAILABLE' ? (
+                <>
+                  <Text style={styles.metaText}>
+                    {finalResult.text_chars} chars · {finalResult.text_bytes} UTF-8 bytes ·{' '}
+                    {finalResult.storage === 'PERSISTED'
+                      ? 'Persisted atomically with task outcome'
+                      : 'Process-local only (cleared on restart)'}
+                  </Text>
+                  <Text selectable style={styles.fullResultText}>
+                    {finalResult.text || '(Step returned empty text)'}
+                  </Text>
+                  <View style={styles.actionRow}>
+                    <Pressable
+                      style={styles.refreshBtn}
+                      onPress={async () => {
+                        await Clipboard.setStringAsync(finalResult.text);
+                        setResultCopied(true);
+                      }}
+                    >
+                      <Text style={styles.refreshBtnText}>
+                        {resultCopied ? 'Copied Result' : 'Copy Complete Result'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.metaText}>
+                    {finalResultLoading
+                      ? 'Loading complete final reply...'
+                      : finalResultError
+                        ? `${finalResultError} Bounded summary remains viewable below.`
+                        : finalResult?.state === 'NOT_READY'
+                          ? 'Complete result is not ready yet; retry shortly.'
+                          : 'No complete result saved for this legacy task; bounded summary shown.'}
+                  </Text>
+                  {activeWorkflow.task.summary ? (
+                    <Text selectable style={styles.stepText}>
+                      {activeWorkflow.task.summary}
+                    </Text>
+                  ) : null}
+                  {!finalResultLoading ? (
+                    <Pressable
+                      style={styles.refreshBtn}
+                      onPress={() => setResultReloadSeq((n) => n + 1)}
+                    >
+                      <Text style={styles.refreshBtnText}>Retry Result Read</Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </View>
+          ) : activeWorkflow.task.summary ? (
+            <Text selectable style={styles.metaText}>
+              Summary: {activeWorkflow.task.summary}
+            </Text>
+          ) : null}
+
           {hasDoingStep ? (
             <Pressable
               style={styles.checkboxRow}
@@ -694,6 +808,17 @@ const styles = StyleSheet.create({
   progressFill: { height: 6, backgroundColor: colors.accent, borderRadius: radii.pill },
   observationBox: { padding: spacing.sm, gap: spacing.xs, borderRadius: radii.sm, backgroundColor: colors.surfaceAlt },
   resultText: { color: colors.textPrimary, fontSize: 14, lineHeight: 21 },
+  resultBox: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radii.sm,
+    padding: spacing.sm,
+    gap: 6,
+  },
+  fullResultText: {
+    fontSize: 12,
+    color: colors.textPrimary,
+    lineHeight: 18,
+  },
   warnText: { fontSize: 12, fontWeight: '700', color: colors.warning },
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   errorBox: { backgroundColor: colors.dangerSoft, padding: spacing.md, borderRadius: radii.sm },

@@ -17,6 +17,7 @@ import type {
   DeviceOtaReadinessSummary,
   DevicePairingTicketList,
   DevicePkiCertificateList,
+  DeviceVoiceHealth,
   HealthInfo,
   InteractionExecutionResult,
   InteractionPresetId,
@@ -24,6 +25,7 @@ import type {
   LanguageSettings,
   MotionAction,
   MotionCommandResponse,
+  OperationsReadinessReport,
   OperatorIdentityInfo,
   OwnedApproval,
   OwnedApprovals,
@@ -43,6 +45,7 @@ import type {
   VoiceRuntimeStatus,
   VoiceSpeechWavResult,
   WorkflowContinueRequest,
+  WorkflowFinalResult,
   WorkflowLaunchRequest,
   WorkflowLaunchReceipt,
   WorkflowQueryPage,
@@ -146,6 +149,7 @@ export interface CoCoClient {
   // Bounded multi-step workflows
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
   getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  workflowResult(taskId: string, signal?: AbortSignal): Promise<WorkflowFinalResult>;
   getWorkflowByRequest(requestId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
   launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowLaunchReceipt>;
   continueWorkflow(
@@ -248,6 +252,8 @@ export interface CoCoClient {
   // Read-only deployment security posture (console) & independent audit streams (audit)
   securityPosture(signal?: AbortSignal): Promise<SecurityPostureSummary>;
   operationsBackupCoverage(signal?: AbortSignal): Promise<StoreCoverageSummary>;
+  operationsReadinessReport(signal?: AbortSignal): Promise<OperationsReadinessReport>;
+  deviceVoiceHealth(deviceId: string, signal?: AbortSignal): Promise<DeviceVoiceHealth>;
   securityGovernanceLog(limit?: number, signal?: AbortSignal): Promise<SecurityGovernanceLog>;
   toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
   approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;

@@ -11,3 +11,5 @@ export * from './sentinelNotices';
 export * from './replyAudio';
 export * from './aiUsage';
 export * from './taskTrace';
+export * from './workflowResult';
+export * from './aecObservation';
