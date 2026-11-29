@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { ApiError, operatorErrorMessage } from '@coco/api-client';
+import { ApiError, isDefiniteWorkflowRejection, operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
   type AiProfileSummary,
@@ -298,7 +298,7 @@ function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservatio
       );
     } catch (err) {
       if (current()) {
-        const unknown = requestId && !(err instanceof ApiError && [400, 401, 403, 404, 422, 429].includes(err.status));
+        const unknown = Boolean(requestId) && !isDefiniteWorkflowRejection(err);
         setUnknownRequest(unknown ? requestId : null);
         setError(unknown ? 'Launch receipt not confirmed. Look up the original request before submitting more work.' : operatorErrorMessage(err, 'Workflow was not accepted.'));
       }
@@ -371,7 +371,7 @@ function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservatio
       setNotice(`Continued remaining steps in new workflow ${continued.task.task_id}.`);
     } catch (err) {
       if (current()) {
-        const unknown = requestId && !(err instanceof ApiError && [400, 401, 403, 404, 422, 429].includes(err.status));
+        const unknown = Boolean(requestId) && !isDefiniteWorkflowRejection(err);
         setUnknownRequest(unknown ? requestId : null);
         setError(unknown ? 'Continuation receipt not confirmed. Look up the original request before continuing again.' : operatorErrorMessage(err, 'Workflow continuation rejected.'));
       }

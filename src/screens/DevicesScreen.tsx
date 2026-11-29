@@ -573,6 +573,12 @@ export function DevicesScreen() {
               ? ` (latest ${pkiCerts[0].status.toUpperCase()} serial=${pkiCerts[0].serial_hex.slice(0, 12)})`
               : ''}
           </Text>
+          <Text style={styles.mutedText}>
+            Actuator Calibration & Open-Loop Boundary: Track neutral offset (±50 us) and
+            attenuation-only straight-line trim (500..1000‰) are CRC-32 persisted locally via USB
+            serial (&apos;track status|offset|trim|save|reset&apos; with raised tracks &amp; V+ cuttable);
+            never exposed over remote network commands.
+          </Text>
 
           <View style={styles.rowBetween}>
             <Text style={styles.deviceId}>

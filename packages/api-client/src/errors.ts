@@ -16,6 +16,36 @@ export class ApiError extends Error {
   }
 }
 
+const DEFINITE_WORKFLOW_REJECTION_CODES = new Set([
+  'WORKFLOW_BUSY',
+  'WORKFLOW_SHUTTING_DOWN',
+  'WORKFLOW_STORAGE_UNAVAILABLE',
+  'WORKFLOW_REVIEW_REQUIRED',
+  'WORKFLOW_TARGET_REQUIRED',
+  'WORKFLOW_PROFILE_UNAVAILABLE',
+  'WORKFLOW_NO_REMAINING_STEPS',
+  'WORKFLOW_ALREADY_CONTINUED',
+  'WORKFLOW_NOT_FOUND',
+  'TASK_CAPACITY',
+  'TASK_STATE_UNAVAILABLE',
+]);
+
+/**
+ * Returns true only when the server deterministically rejected a workflow
+ * launch/continuation BEFORE admitting a new task for `request_id`.
+ * Uncertain outcomes (`WORKFLOW_REQUEST_CONFLICT`, `WORKFLOW_CHANGED`, 502/504,
+ * or network aborts) return false so the UI prompts inspection before retry.
+ */
+export function isDefiniteWorkflowRejection(error: unknown): boolean {
+  if (!(error instanceof ApiError)) {
+    return false;
+  }
+  if ([400, 401, 403, 404, 422, 429].includes(error.status)) {
+    return true;
+  }
+  return Boolean(error.errorCode && DEFINITE_WORKFLOW_REJECTION_CODES.has(error.errorCode));
+}
+
 export function operatorErrorMessage(error: unknown, fallback = 'Request failed.'): string {
   if (error instanceof ApiError) {
     if (error.errorCode?.startsWith('ASR_')) {
@@ -36,6 +66,27 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       return 'Control context is invalid. Refresh device state before confirming a command.';
     }
     if (error.status === 409) {
+      if (error.errorCode === 'WORKFLOW_BUSY') {
+        return 'Workflow capacity is full; wait for a running task to finish.';
+      }
+      if (error.errorCode === 'WORKFLOW_REVIEW_REQUIRED') {
+        return 'Review the unconfirmed step and explicitly skip it before continuing.';
+      }
+      if (error.errorCode === 'WORKFLOW_TARGET_REQUIRED') {
+        return 'Choose the target device explicitly before continuing device work.';
+      }
+      if (error.errorCode === 'WORKFLOW_PROFILE_UNAVAILABLE') {
+        return 'Selected model profile is unavailable; choose an active profile.';
+      }
+      if (error.errorCode === 'WORKFLOW_NO_REMAINING_STEPS') {
+        return 'No unstarted steps remain in this workflow.';
+      }
+      if (error.errorCode === 'WORKFLOW_ALREADY_CONTINUED') {
+        return 'A continuation is already retained; open it instead of replaying steps.';
+      }
+      if (error.errorCode === 'WORKFLOW_REQUEST_CONFLICT') {
+        return 'This workflow request is already retained; inspect its task before continuing.';
+      }
       if (error.errorCode?.startsWith('WORKFLOW_')) {
         return 'Workflow state changed or is being saved. Refresh its checkpoint before continuing.';
       }
@@ -89,6 +140,12 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       }
       if (error.errorCode === 'TASK_STATE_UNAVAILABLE') {
         return 'Task state is unavailable; the request was not admitted.';
+      }
+      if (error.errorCode === 'WORKFLOW_SHUTTING_DOWN') {
+        return 'Workflow service is shutting down; no new task was started. Inspect retained tasks before retrying.';
+      }
+      if (error.errorCode === 'WORKFLOW_STORAGE_UNAVAILABLE') {
+        return 'Workflow task storage is unavailable; the request was not admitted.';
       }
       return 'Backend temporarily unavailable.';
     }

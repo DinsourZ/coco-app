@@ -3,6 +3,7 @@ import {
   ApiError,
   HttpCoCoClient,
   InMemoryAuthStore,
+  isDefiniteWorkflowRejection,
   operatorErrorMessage,
 } from '@coco/api-client';
 import {
@@ -161,5 +162,28 @@ describe('HttpCoCoClient backend contract', () => {
     expect(operatorErrorMessage(new ApiError(404, 'raw', 'CHAT_DEVICE_OFFLINE'))).toMatch(
       /target device is offline/,
     );
+    expect(operatorErrorMessage(new ApiError(409, 'raw', 'WORKFLOW_BUSY'))).toMatch(
+      /Workflow capacity is full/,
+    );
+    expect(operatorErrorMessage(new ApiError(409, 'raw', 'WORKFLOW_REVIEW_REQUIRED'))).toMatch(
+      /explicitly skip it before continuing/,
+    );
+    expect(operatorErrorMessage(new ApiError(503, 'raw', 'WORKFLOW_SHUTTING_DOWN'))).toMatch(
+      /Workflow service is shutting down/,
+    );
+  });
+
+  it('distinguishes pre-admission workflow rejections from uncertain outcomes', () => {
+    expect(isDefiniteWorkflowRejection(new ApiError(409, 'busy', 'WORKFLOW_BUSY'))).toBe(true);
+    expect(isDefiniteWorkflowRejection(new ApiError(503, 'down', 'WORKFLOW_SHUTTING_DOWN'))).toBe(true);
+    expect(isDefiniteWorkflowRejection(new ApiError(409, 'review', 'WORKFLOW_REVIEW_REQUIRED'))).toBe(true);
+    expect(isDefiniteWorkflowRejection(new ApiError(409, 'target', 'WORKFLOW_TARGET_REQUIRED'))).toBe(true);
+    expect(isDefiniteWorkflowRejection(new ApiError(422, 'invalid'))).toBe(true);
+
+    // Uncertain outcomes must still require request inspection before retry.
+    expect(isDefiniteWorkflowRejection(new ApiError(409, 'dup', 'WORKFLOW_REQUEST_CONFLICT'))).toBe(false);
+    expect(isDefiniteWorkflowRejection(new ApiError(409, 'changed', 'WORKFLOW_CHANGED'))).toBe(false);
+    expect(isDefiniteWorkflowRejection(new ApiError(502, 'bad gateway'))).toBe(false);
+    expect(isDefiniteWorkflowRejection(new TypeError('network down'))).toBe(false);
   });
 });
