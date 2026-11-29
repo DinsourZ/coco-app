@@ -101,6 +101,9 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       if (error.errorCode === 'VOICE_RESET_BUSY') {
         return 'A voice conversation reset is already in progress; refresh shortly.';
       }
+      if (error.errorCode === 'SPEAKER_VOLUME_UNAVAILABLE') {
+        return 'This device firmware does not declare remote speaker volume control (speaker_volume_v1).';
+      }
       if (error.errorCode === 'WORKFLOW_BUSY') {
         return 'Workflow capacity is full; wait for a running task to finish.';
       }

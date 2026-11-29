@@ -224,5 +224,80 @@ describe('HttpCoCoClient backend contract', () => {
     expect(operatorErrorMessage(new ApiError(507, 'full', 'OTA_CATALOG_FULL'))).toContain(
       'catalog capacity reached',
     );
+    expect(operatorErrorMessage(new ApiError(409, 'no cap', 'SPEAKER_VOLUME_UNAVAILABLE'))).toContain(
+      'speaker_volume_v1',
+    );
+  });
+
+  it('validates session-bound speaker volume status and control across Mock and HTTP clients', async () => {
+    const { MockCoCoClient } = await import('@coco/api-client');
+    const mock = new MockCoCoClient();
+    const initial = await mock.deviceSpeakerStatus('mock-coco-01');
+    expect(initial).toEqual({
+      device_id: 'mock-coco-01',
+      supported: true,
+      level: 60,
+      freshness: 'CURRENT',
+      report_age_s: 0.5,
+    });
+    await mock.setDeviceSpeakerVolume('mock-coco-01', 30);
+    expect((await mock.deviceSpeakerStatus('mock-coco-01')).level).toBe(30);
+    await expect(mock.setDeviceSpeakerVolume('mock-coco-01', 105)).rejects.toThrow(/0\.\.100/);
+
+    const auth = new InMemoryAuthStore();
+    auth.setToken('console', SYNTHETIC_CONSOLE_TOKEN);
+    const seen: Array<{ path: string; method: string; session: string | null; gen: string | null; body: string | null }> = [];
+    let staleWithLevel = false;
+
+    const client = new HttpCoCoClient({
+      config: { baseUrl: SYNTHETIC_HTTPS_URL },
+      auth,
+      fetchImpl: async (input, init) => {
+        const u = new URL(String(input));
+        const h = new Headers(init?.headers);
+        seen.push({
+          path: u.pathname,
+          method: init?.method ?? 'GET',
+          session: h.get('X-CoCo-Control-Session'),
+          gen: h.get('X-CoCo-Control-Generation'),
+          body: typeof init?.body === 'string' ? init.body : null,
+        });
+        if (u.pathname.endsWith('/speaker')) {
+          return new Response(
+            JSON.stringify({
+              device_id: 'coco-01',
+              supported: true,
+              level: staleWithLevel ? 50 : 85,
+              freshness: staleWithLevel ? 'STALE' : 'CURRENT',
+              report_age_s: 1.0,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ sent: { action: 'audio.volume', args: { level: 85 } } }), {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+
+    const st = await client.deviceSpeakerStatus('coco-01');
+    expect(st.level).toBe(85);
+    expect(st.freshness).toBe('CURRENT');
+
+    await client.setDeviceSpeakerVolume('coco-01', 85, {
+      control_session_id: 'b'.repeat(32),
+      connection_generation: 4,
+    });
+    expect(seen[1]).toEqual({
+      path: '/api/devices/coco-01/speaker/volume',
+      method: 'POST',
+      session: 'b'.repeat(32),
+      gen: '4',
+      body: JSON.stringify({ level: 85 }),
+    });
+
+    staleWithLevel = true;
+    await expect(client.deviceSpeakerStatus('coco-01')).rejects.toThrow(/Invalid speaker level/);
   });
 });

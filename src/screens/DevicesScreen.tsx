@@ -18,6 +18,7 @@ import {
   type DeviceInfo,
   type DeviceOtaReadinessSummary,
   type DevicePkiCertificateSummary,
+  type DeviceSpeakerStatus,
   type DeviceVoiceHealth,
   type InteractionPresetId,
   type IssuedDeviceCredential,
@@ -71,6 +72,7 @@ export function DevicesScreen() {
   const [syncedReceiptKeys, setSyncedReceiptKeys] = useState<Set<string>>(new Set());
   const [voiceHealth, setVoiceHealth] = useState<DeviceVoiceHealth | null>(null);
   const [timedAec, setTimedAec] = useState<TimedAecFrontendReport | null>(null);
+  const [speakerByDevice, setSpeakerByDevice] = useState<Record<string, DeviceSpeakerStatus>>({});
 
   const sampleClock = () => ({
     wallMs: Date.now(),
@@ -187,6 +189,36 @@ export function DevicesScreen() {
     };
   }, [loadCredentials, authRevision, mode]);
 
+  const loadSpeakerStatuses = useCallback(async () => {
+    if (!client || devices.length === 0) {
+      setSpeakerByDevice({});
+      return;
+    }
+    if (mode === 'live' && !authStore.hasToken('console')) {
+      setSpeakerByDevice({});
+      return;
+    }
+    const entries = await Promise.all(
+      devices.map(async (dev) => {
+        try {
+          const st = await client.deviceSpeakerStatus(dev.device_id);
+          return [dev.device_id, st] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const next: Record<string, DeviceSpeakerStatus> = {};
+    for (const entry of entries) {
+      if (entry) next[entry[0]] = entry[1];
+    }
+    setSpeakerByDevice(next);
+  }, [client, devices, mode, authStore]);
+
+  useEffect(() => {
+    void loadSpeakerStatuses();
+  }, [loadSpeakerStatuses, authRevision]);
+
   const sendSafeDeviceAction = async (
     device: DeviceInfo,
     label: string,
@@ -199,6 +231,7 @@ export function DevicesScreen() {
       await fn();
       setActionNotice(`${label} acknowledged by backend for ${device.device_id}.`);
       void refreshDevices();
+      void loadSpeakerStatuses();
     } catch (err) {
       setActionError(operatorErrorMessage(err, `${label} failed.`));
     } finally {
@@ -395,6 +428,62 @@ export function DevicesScreen() {
                 </Pressable>
               ))}
             </View>
+
+            {(() => {
+              const speaker = speakerByDevice[device.device_id];
+              const speakerSupported =
+                speaker?.supported ?? device.capabilities.includes('speaker_volume_v1');
+              const speakerSummary =
+                !speakerSupported
+                  ? 'Unsupported on firmware'
+                  : speaker?.freshness === 'CURRENT' && speaker.level !== null
+                    ? `Reported ${speaker.level}% (session RAM)`
+                    : speaker
+                      ? `Freshness: ${speaker.freshness}`
+                      : 'Session RAM';
+              return (
+                <View style={{ marginTop: spacing.xs }}>
+                  <Text style={styles.metaText}>Speaker Volume · {speakerSummary}</Text>
+                  <View style={styles.actionRow}>
+                    {(
+                      [
+                        [0, 'Mute 0%'],
+                        [30, '30%'],
+                        [60, '60%'],
+                        [85, '85%'],
+                        [100, '100%'],
+                      ] as ReadonlyArray<[number, string]>
+                    ).map(([lvl, label]) => {
+                      const active = speaker?.freshness === 'CURRENT' && speaker.level === lvl;
+                      const disabled =
+                        !device.online ||
+                        !controlCtx ||
+                        !speakerSupported ||
+                        !client ||
+                        Boolean(actionBusy);
+                      return (
+                        <Pressable
+                          key={`vol-${lvl}`}
+                          style={[
+                            styles.btn,
+                            active && { borderColor: colors.accent },
+                            disabled && styles.btnDisabled,
+                          ]}
+                          disabled={disabled}
+                          onPress={() =>
+                            void sendSafeDeviceAction(device, `Volume ${lvl}%`, () =>
+                              client!.setDeviceSpeakerVolume(device.device_id, lvl, controlCtx),
+                            )
+                          }
+                        >
+                          <Text style={styles.btnText}>{label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })()}
           </View>
         );
       })}

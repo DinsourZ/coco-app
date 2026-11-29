@@ -5,6 +5,7 @@ import {
   readApprovalDecision,
   readApprovals,
   readChatCancellation,
+  readDeviceSpeakerStatus,
   readDisplayObservation,
   readOwnedApprovals,
   readExactJson,
@@ -52,6 +53,7 @@ import {
   type DeviceOtaReadinessSummary,
   type DevicePairingTicketList,
   type DevicePkiCertificateList,
+  type DeviceSpeakerStatus,
   type DeviceVoiceHealth,
   type HealthInfo,
   type MobilePushDigest,
@@ -455,6 +457,45 @@ export class HttpCoCoClient implements CoCoClient {
         method: 'POST',
         signal,
         headers: controlContextHeaders(context),
+      },
+    );
+  }
+
+  deviceSpeakerStatus(deviceId: string, signal?: AbortSignal): Promise<DeviceSpeakerStatus> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    return this.authFetch<DeviceSpeakerStatus>(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/speaker`,
+      { signal },
+      (res) => readDeviceSpeakerStatus(res, deviceId),
+    );
+  }
+
+  setDeviceSpeakerVolume(
+    deviceId: string,
+    level: number,
+    context?: ControlContext,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    if (!Number.isInteger(level) || level < 0 || level > 100) {
+      return Promise.reject(new Error('Speaker volume level must be an integer 0..100'));
+    }
+    return this.authFetch<Record<string, unknown>>(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/speaker/volume`,
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          ...controlContextHeaders(context),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ level }),
       },
     );
   }

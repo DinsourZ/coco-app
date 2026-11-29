@@ -65,6 +65,7 @@ import {
   type MobilePushRegistrationInput,
   type MobilePushRegistrationReceipt,
   type MobilePushStatus,
+  type DeviceSpeakerStatus,
   validateReplyWav,
 } from '@coco/protocol';
 import { ApiError } from './errors';
@@ -96,6 +97,7 @@ export class MockCoCoClient implements CoCoClient {
   private syncedNoticeReceiptKeys: string[] = [];
   private pushRegistrations: MobilePushRegistration[] = [];
   private pushSeq = 1;
+  private speakerLevels = new Map<string, number>([['mock-coco-01', 60]]);
   private draftSessions = new Map<string, { bytes: number; chunks: number; lang: 'zh-CN' | 'en-US'; gen: number }>();
   private governanceEvents: SecurityGovernanceLog['events'] = [
     {
@@ -121,7 +123,7 @@ export class MockCoCoClient implements CoCoClient {
         online: true,
         firmware: '0.1.0-mock',
         protocol_version: '1',
-        capabilities: ['motion', 'face', 'beep', 'voice'],
+        capabilities: ['motion', 'face', 'beep', 'voice', 'speaker_volume_v1'],
         state: 'idle',
         display: {
           selected: 'normal',
@@ -547,6 +549,44 @@ export class MockCoCoClient implements CoCoClient {
       throw new ApiError(404, `device ${deviceId} is offline`);
     }
     return { sent: { action: 'beep' } };
+  }
+
+  async deviceSpeakerStatus(deviceId: string): Promise<DeviceSpeakerStatus> {
+    const target = this.deviceList.find((item) => item.device_id === deviceId);
+    if (!target) {
+      throw new ApiError(404, `unknown device ${deviceId}`);
+    }
+    const supported = target.capabilities.includes('speaker_volume_v1');
+    const current = target.online && supported;
+    return {
+      device_id: deviceId,
+      supported,
+      level: current ? (this.speakerLevels.get(deviceId) ?? 60) : null,
+      freshness: target.online ? 'CURRENT' : 'UNKNOWN',
+      report_age_s: target.online ? 0.5 : null,
+    };
+  }
+
+  async setDeviceSpeakerVolume(
+    deviceId: string,
+    level: number,
+  ): Promise<Record<string, unknown>> {
+    if (!Number.isInteger(level) || level < 0 || level > 100) {
+      throw new Error('Speaker volume level must be an integer 0..100');
+    }
+    const target = this.deviceList.find((item) => item.device_id === deviceId);
+    if (!target || !target.online) {
+      throw new ApiError(404, `device ${deviceId} is offline`);
+    }
+    if (!target.capabilities.includes('speaker_volume_v1')) {
+      throw new ApiError(
+        409,
+        'This device has not declared speaker volume control.',
+        'SPEAKER_VOLUME_UNAVAILABLE',
+      );
+    }
+    this.speakerLevels.set(deviceId, level);
+    return { sent: { action: 'audio.volume', args: { level } } };
   }
 
   async pairingTickets(): Promise<DevicePairingTicketList> {

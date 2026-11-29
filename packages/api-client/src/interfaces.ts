@@ -17,6 +17,7 @@ import type {
   DeviceOtaReadinessSummary,
   DevicePairingTicketList,
   DevicePkiCertificateList,
+  DeviceSpeakerStatus,
   DeviceVoiceHealth,
   HealthInfo,
   InteractionExecutionResult,
@@ -108,6 +109,13 @@ export interface CoCoClient {
   ): Promise<Record<string, unknown>>;
   beep(
     deviceId: string,
+    context?: ControlContext,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>>;
+  deviceSpeakerStatus(deviceId: string, signal?: AbortSignal): Promise<DeviceSpeakerStatus>;
+  setDeviceSpeakerVolume(
+    deviceId: string,
+    level: number,
     context?: ControlContext,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>>;

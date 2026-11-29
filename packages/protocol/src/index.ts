@@ -17,3 +17,4 @@ export * from './mobileVoice';
 export * from './mobilePush';
 export * from './notificationInbox';
 export * from './taskHistory';
+export * from './deviceSpeaker';
