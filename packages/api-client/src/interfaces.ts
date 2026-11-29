@@ -23,6 +23,10 @@ import type {
   InteractionPresetId,
   IssuedDeviceCredential,
   LanguageSettings,
+  MobilePushDigest,
+  MobilePushRegistrationInput,
+  MobilePushRegistrationReceipt,
+  MobilePushStatus,
   MotionAction,
   MotionCommandResponse,
   MobileVoiceAvailability,
@@ -260,6 +264,18 @@ export interface CoCoClient {
   securityGovernanceLog(limit?: number, signal?: AbortSignal): Promise<SecurityGovernanceLog>;
   toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
   approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
+
+  // Owner-scoped opt-in push registration & redacted foreground catch-up digest
+  mobilePushStatus(signal?: AbortSignal): Promise<MobilePushStatus>;
+  registerMobilePush(
+    body: MobilePushRegistrationInput,
+    signal?: AbortSignal,
+  ): Promise<MobilePushRegistrationReceipt>;
+  revokeMobilePush(
+    registrationId: string,
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; revoked: true; registration_id: string }>;
+  mobilePushDigest(signal?: AbortSignal): Promise<MobilePushDigest>;
 }
 
 /**
@@ -277,6 +293,6 @@ export const PHASE1_UNIMPLEMENTED_CAPABILITIES: readonly UnimplementedCapability
   {
     capability: 'push_notifications',
     status: 'not_implemented',
-    todo: 'TODO(phase-2): Add opt-in APNs/FCM push token registration for approval alerts once CoCo backend notification gateway is specified.',
+    todo: 'TODO(apns-fcm): Bind native OS APNs/FCM push entitlement and cloud relay credentials; owner-scoped backend push registration & foreground catch-up digest (/api/notifications/push/*) are live.',
   },
 ];

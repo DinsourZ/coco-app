@@ -58,6 +58,12 @@ import {
   type WorkflowRecentList,
   type WorkflowRuntimeStatus,
   type WorkflowSnapshot,
+  type MobilePushCategory,
+  type MobilePushDigest,
+  type MobilePushRegistration,
+  type MobilePushRegistrationInput,
+  type MobilePushRegistrationReceipt,
+  type MobilePushStatus,
   validateReplyWav,
 } from '@coco/protocol';
 import { ApiError } from './errors';
@@ -87,6 +93,8 @@ export class MockCoCoClient implements CoCoClient {
   private workflowSeq = 1;
   private ackedTimelineIds = new Set<string>();
   private syncedNoticeReceiptKeys: string[] = [];
+  private pushRegistrations: MobilePushRegistration[] = [];
+  private pushSeq = 1;
   private draftSessions = new Map<string, { bytes: number; chunks: number; lang: 'zh-CN' | 'en-US'; gen: number }>();
   private governanceEvents: SecurityGovernanceLog['events'] = [
     {
@@ -1769,5 +1777,141 @@ export class MockCoCoClient implements CoCoClient {
       timestamp: a.created_at,
       request_reason: a.reason,
     }));
+  }
+
+  async mobilePushStatus(): Promise<MobilePushStatus> {
+    return {
+      schema_version: 1,
+      relay_configured: false,
+      apns_configured: false,
+      fcm_configured: false,
+      delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+      persistence: 'bounded_memory',
+      supported_categories: ['approval_pending', 'sentinel_critical', 'workflow_terminal'],
+      grants_approval_or_control_authority: false,
+      registrations: this.pushRegistrations.map((r) => ({ ...r, categories: [...r.categories] })),
+    };
+  }
+
+  async registerMobilePush(
+    body: MobilePushRegistrationInput,
+  ): Promise<MobilePushRegistrationReceipt> {
+    if (
+      (body.platform !== 'ios' && body.platform !== 'android') ||
+      !/^[\x21-\x7e]{16,512}$/.test(body.push_token)
+    ) {
+      throw new ApiError(400, 'Invalid push token', 'PUSH_TOKEN_INVALID');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    // Deterministic synthetic 64-hex fingerprint without retaining raw push_token
+    let hashAcc = 2166136261;
+    for (let i = 0; i < body.push_token.length; i++) {
+      hashAcc ^= body.push_token.charCodeAt(i);
+      hashAcc = Math.imul(hashAcc, 16777619) >>> 0;
+    }
+    const hex8 = hashAcc.toString(16).padStart(8, '0');
+    const fp = `sha256:${hex8.repeat(8)}`;
+    const cats: MobilePushCategory[] =
+      body.categories && body.categories.length > 0
+        ? [...new Set(body.categories)]
+        : ['approval_pending', 'sentinel_critical', 'workflow_terminal'];
+
+    const existing = this.pushRegistrations.find((r) => r.token_fingerprint === fp);
+    if (existing) {
+      existing.platform = body.platform;
+      existing.categories = cats;
+      existing.device_label = body.device_label?.trim() || null;
+      existing.updated_at = now;
+      existing.expires_at = now + (body.ttl_s ?? 30 * 86_400);
+      return {
+        schema_version: 1,
+        created: false,
+        relay_configured: false,
+        apns_configured: false,
+        fcm_configured: false,
+        delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+        persistence: 'bounded_memory',
+        supported_categories: ['approval_pending', 'sentinel_critical', 'workflow_terminal'],
+        grants_approval_or_control_authority: false,
+        registration: { ...existing, categories: [...existing.categories] },
+      };
+    }
+
+    const regId = `pushreg-${String(this.pushSeq++).padStart(32, '0')}`;
+    const record: MobilePushRegistration = {
+      registration_id: regId,
+      platform: body.platform,
+      token_fingerprint: fp,
+      categories: cats,
+      device_label: body.device_label?.trim() || null,
+      created_at: now,
+      updated_at: now,
+      expires_at: now + (body.ttl_s ?? 30 * 86_400),
+    };
+    this.pushRegistrations.unshift(record);
+    return {
+      schema_version: 1,
+      created: true,
+      relay_configured: false,
+      apns_configured: false,
+      fcm_configured: false,
+      delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+      persistence: 'bounded_memory',
+      supported_categories: ['approval_pending', 'sentinel_critical', 'workflow_terminal'],
+      grants_approval_or_control_authority: false,
+      registration: { ...record, categories: [...record.categories] },
+    };
+  }
+
+  async revokeMobilePush(
+    registrationId: string,
+  ): Promise<{ schema_version: 1; revoked: true; registration_id: string }> {
+    const idx = this.pushRegistrations.findIndex((r) => r.registration_id === registrationId);
+    if (idx < 0) throw new ApiError(404, 'Not found', 'PUSH_REGISTRATION_NOT_FOUND');
+    this.pushRegistrations.splice(idx, 1);
+    return { schema_version: 1, revoked: true, registration_id: registrationId };
+  }
+
+  async mobilePushDigest(): Promise<MobilePushDigest> {
+    const now = Math.floor(Date.now() / 1000);
+    const pending = this.approvalList.filter((a) => a.status === 'pending');
+    const terminalWf = Array.from(this.workflows.values()).filter((w) =>
+      ['succeeded', 'failed', 'cancelled', 'uncertain'].includes(w.task.status),
+    );
+    return {
+      schema_version: 1,
+      generated_at: now,
+      delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+      relay_configured: false,
+      grants_approval_or_control_authority: false,
+      owned_pending_approvals: {
+        count: pending.length,
+        has_more: false,
+        items: pending.map((p) => ({
+          approval_id: p.approval_id,
+          tool: p.tool,
+          expires_at: p.created_at + 300,
+        })),
+      },
+      active_sentinel_critical: {
+        count: 1,
+        items: [
+          {
+            device_id: 'mock-coco-02',
+            event_id: 'mock-rule-ev-1',
+            rule_id: 'CONTROL_OFFLINE',
+            last_seen_at: now - 60,
+          },
+        ],
+      },
+      recent_terminal_workflows: {
+        count: terminalWf.length,
+        items: terminalWf.map((w) => ({
+          task_id: w.task.task_id,
+          status: w.task.status,
+          updated_at: w.task.updated_at,
+        })),
+      },
+    };
   }
 }

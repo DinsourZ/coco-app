@@ -14,3 +14,4 @@ export * from './taskTrace';
 export * from './workflowResult';
 export * from './aecObservation';
 export * from './mobileVoice';
+export * from './mobilePush';

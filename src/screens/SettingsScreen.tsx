@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +16,9 @@ import {
 } from '@coco/api-client';
 import type {
   LanguageSettings,
+  MobilePushCategory,
+  MobilePushDigest,
+  MobilePushStatus,
   OperatorIdentityInfo,
   VoiceRuntimeStatus,
 } from '@coco/protocol';
@@ -43,6 +47,7 @@ export function SettingsScreen() {
     socketStatus,
     clearTokensOnBackground,
     setClearTokensOnBackground,
+    isForeground,
   } = useCoCo();
 
   const [urlDraft, setUrlDraft] = useState(backendUrl);
@@ -52,6 +57,16 @@ export function SettingsScreen() {
   const [langSettings, setLangSettings] = useState<LanguageSettings | null>(null);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeStatus | null>(null);
   const [operatorIdentity, setOperatorIdentity] = useState<OperatorIdentityInfo | null>(null);
+  const [pushStatus, setPushStatus] = useState<MobilePushStatus | null>(null);
+  const [pushDigest, setPushDigest] = useState<MobilePushDigest | null>(null);
+  const [pushTokenDraft, setPushTokenDraft] = useState('');
+  const [pushLabelDraft, setPushLabelDraft] = useState('');
+  const [pushCats, setPushCats] = useState<MobilePushCategory[]>([
+    'approval_pending',
+    'sentinel_critical',
+    'workflow_terminal',
+  ]);
+  const [pushBusy, setPushBusy] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -60,19 +75,24 @@ export function SettingsScreen() {
       setLangSettings(null);
       setVoiceRuntime(null);
       setOperatorIdentity(null);
+      setPushStatus(null);
+      setPushDigest(null);
       return;
     }
+    const canConsole = mode === 'mock' || authStore.hasToken('console');
     try {
-      const [lang, voice, ident] = await Promise.all([
+      const [lang, voice, ident, pStatus, pDigest] = await Promise.all([
         client.getLanguage(),
         client.getVoiceRuntime(),
-        mode === 'mock' || authStore.hasToken('console')
-          ? client.operatorIdentity().catch(() => null)
-          : Promise.resolve(null),
+        canConsole ? client.operatorIdentity().catch(() => null) : Promise.resolve(null),
+        canConsole ? client.mobilePushStatus().catch(() => null) : Promise.resolve(null),
+        canConsole ? client.mobilePushDigest().catch(() => null) : Promise.resolve(null),
       ]);
       setLangSettings(lang);
       setVoiceRuntime(voice);
       setOperatorIdentity(ident);
+      setPushStatus(pStatus);
+      setPushDigest(pDigest);
       setStatusError(null);
     } catch (err) {
       setStatusError(operatorErrorMessage(err, 'Could not load language/voice metadata.'));
@@ -81,8 +101,72 @@ export function SettingsScreen() {
 
   useEffect(() => {
     setOperatorIdentity(null);
+    setPushStatus(null);
+    setPushDigest(null);
+    setPushTokenDraft('');
     void loadRuntimeMetadata();
   }, [loadRuntimeMetadata, authRevision]);
+
+  // Refresh redacted catch-up digest automatically when app resumes foreground with active Console access
+  useEffect(() => {
+    if (!isForeground || !client) return;
+    if (mode !== 'mock' && !authStore.hasToken('console')) return;
+    void client
+      .mobilePushDigest()
+      .then((d) => setPushDigest(d))
+      .catch(() => {});
+  }, [isForeground, client, mode, authStore, authRevision]);
+
+  const togglePushCategory = (cat: MobilePushCategory) => {
+    setPushCats((prev) => {
+      if (prev.includes(cat)) {
+        return prev.length > 1 ? prev.filter((c) => c !== cat) : prev;
+      }
+      return [...prev, cat];
+    });
+  };
+
+  const handleRegisterPush = async () => {
+    if (!client || pushBusy || !pushTokenDraft.trim()) return;
+    setPushBusy(true);
+    setStatusError(null);
+    try {
+      const platform = Platform.OS === 'ios' ? 'ios' : 'android';
+      const tokenValue = pushTokenDraft.trim();
+      setPushTokenDraft('');
+      const receipt = await client.registerMobilePush({
+        platform,
+        push_token: tokenValue,
+        categories: pushCats,
+        device_label: pushLabelDraft.trim() || null,
+      });
+      const updatedStatus = await client.mobilePushStatus();
+      setPushStatus(updatedStatus);
+      setStatusNotice(
+        `${receipt.created ? 'Registered' : 'Updated'} push subscription ${receipt.registration.registration_id} (${receipt.registration.token_fingerprint.slice(0, 18)}…). Raw push token wiped from input.`,
+      );
+    } catch (err) {
+      setStatusError(operatorErrorMessage(err, 'Could not register mobile push subscription.'));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleRevokePush = async (registrationId: string) => {
+    if (!client || pushBusy) return;
+    setPushBusy(true);
+    setStatusError(null);
+    try {
+      await client.revokeMobilePush(registrationId);
+      const updatedStatus = await client.mobilePushStatus();
+      setPushStatus(updatedStatus);
+      setStatusNotice(`Revoked push subscription ${registrationId}.`);
+    } catch (err) {
+      setStatusError(operatorErrorMessage(err, 'Could not revoke push subscription.'));
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const handleApplyUrl = () => {
     setBackendUrl(urlDraft.trim());
@@ -335,6 +419,125 @@ export function SettingsScreen() {
             synth_enabled={String(Boolean(voiceRuntime.synth_enabled))}
           </Text>
         ) : null}
+      </View>
+
+      {/* Mobile Push Subscriptions & Foreground Catch-Up Digest */}
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>Alert Subscriptions &amp; Catch-Up Digest</Text>
+          {pushStatus ? (
+            <StatusBadge
+              label={
+                pushStatus.relay_configured
+                  ? 'RELAY READY'
+                  : 'DIGEST ONLY (NO APNS/FCM RELAY)'
+              }
+              tone={pushStatus.relay_configured ? 'success' : 'warning'}
+            />
+          ) : null}
+        </View>
+        <Text style={styles.mutedText}>
+          Owner-scoped opt-in subscriptions hash your device push token with SHA-256 on receipt and
+          never echo it back. Alerts &amp; digests are strictly informational and never grant
+          approval or control authority.
+        </Text>
+
+        {pushDigest ? (
+          <View style={styles.todoRow}>
+            <Text style={styles.label}>
+              Foreground Catch-Up Digest: {pushDigest.owned_pending_approvals.count} pending
+              approval(s) · {pushDigest.active_sentinel_critical.count} critical Sentinel alert(s) ·{' '}
+              {pushDigest.recent_terminal_workflows.count} finished workflow(s)
+            </Text>
+          </View>
+        ) : null}
+
+        {mode === 'mock' || authStore.hasToken('console') ? (
+          <>
+            <View style={styles.row}>
+              {(
+                [
+                  ['approval_pending', 'Approvals'],
+                  ['sentinel_critical', 'Critical Sentinel'],
+                  ['workflow_terminal', 'Workflow Done'],
+                ] as const
+              ).map(([cat, label]) => (
+                <Pressable
+                  key={cat}
+                  style={pushCats.includes(cat) ? styles.btnPrimary : styles.btn}
+                  onPress={() => togglePushCategory(cat)}
+                >
+                  <Text style={pushCats.includes(cat) ? styles.btnPrimaryText : styles.btnText}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              style={styles.input}
+              value={pushLabelDraft}
+              onChangeText={setPushLabelDraft}
+              placeholder="Device label (optional, max 64 chars)"
+              placeholderTextColor={colors.textMuted}
+              maxLength={64}
+            />
+            <TextInput
+              style={styles.input}
+              value={pushTokenDraft}
+              onChangeText={setPushTokenDraft}
+              placeholder="Opt-in APNs/FCM token (16..512 chars, hashed immediately)"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <View style={styles.row}>
+              <Pressable
+                style={[styles.btnPrimary, (!pushTokenDraft.trim() || pushBusy) && styles.btn]}
+                disabled={!pushTokenDraft.trim() || pushBusy}
+                onPress={() => void handleRegisterPush()}
+              >
+                <Text
+                  style={
+                    !pushTokenDraft.trim() || pushBusy ? styles.btnText : styles.btnPrimaryText
+                  }
+                >
+                  {pushBusy ? 'Saving...' : 'Register Subscription'}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.btn}
+                disabled={pushBusy}
+                onPress={() => void loadRuntimeMetadata()}
+              >
+                <Text style={styles.btnText}>Refresh Digest</Text>
+              </Pressable>
+            </View>
+            {(pushStatus?.registrations ?? []).map((reg) => (
+              <View key={reg.registration_id} style={styles.todoRow}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.label}>
+                    [{reg.platform.toUpperCase()}] {reg.device_label ?? reg.registration_id.slice(0, 16)}
+                  </Text>
+                  <Pressable
+                    style={styles.btnDangerOutline}
+                    disabled={pushBusy}
+                    onPress={() => void handleRevokePush(reg.registration_id)}
+                  >
+                    <Text style={styles.btnDangerOutlineText}>Revoke</Text>
+                  </Pressable>
+                </View>
+                <Text style={styles.mutedText}>
+                  {reg.token_fingerprint.slice(0, 24)}… · {reg.categories.join(', ')}
+                </Text>
+              </View>
+            ))}
+          </>
+        ) : (
+          <Text style={styles.mutedText}>
+            Set a Console in-memory token to manage alert subscriptions or view catch-up digests.
+          </Text>
+        )}
       </View>
 
       {/* Honest Phase-2 TODO Capabilities */}

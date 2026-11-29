@@ -21,11 +21,15 @@ import {
   readWithdrawnApproval,
   readWorkflowFinalResult,
   readMobileDraft,
+  readMobilePushDigest,
+  readMobilePushRegistrationReceipt,
+  readMobilePushStatus,
   readMobileVoiceAvailability,
   type MobileVoiceAvailability,
   validateMobileRecording,
   validApprovalId,
   validChatRequestId,
+  validPushRegistrationId,
   type AccessRole,
   type AiProfileCatalog,
   type Approval,
@@ -48,6 +52,10 @@ import {
   type DevicePkiCertificateList,
   type DeviceVoiceHealth,
   type HealthInfo,
+  type MobilePushDigest,
+  type MobilePushRegistrationInput,
+  type MobilePushRegistrationReceipt,
+  type MobilePushStatus,
   type InteractionExecutionResult,
   type InteractionPresetId,
   type IssuedDeviceCredential,
@@ -1202,5 +1210,60 @@ export class HttpCoCoClient implements CoCoClient {
       }
       return rows;
     });
+  }
+
+  mobilePushStatus(signal?: AbortSignal): Promise<MobilePushStatus> {
+    return this.authFetch<unknown>('console', '/api/notifications/push/status', {
+      signal,
+    }).then((raw) => readMobilePushStatus(raw));
+  }
+
+  registerMobilePush(
+    body: MobilePushRegistrationInput,
+    signal?: AbortSignal,
+  ): Promise<MobilePushRegistrationReceipt> {
+    if (
+      (body.platform !== 'ios' && body.platform !== 'android') ||
+      typeof body.push_token !== 'string' ||
+      !/^[\x21-\x7e]{16,512}$/.test(body.push_token)
+    ) {
+      return Promise.reject(new Error('Invalid mobile push registration input'));
+    }
+    return this.authFetch<unknown>('console', '/api/notifications/push/registrations', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then((raw) => readMobilePushRegistrationReceipt(raw));
+  }
+
+  revokeMobilePush(
+    registrationId: string,
+    signal?: AbortSignal,
+  ): Promise<{ schema_version: 1; revoked: true; registration_id: string }> {
+    if (!validPushRegistrationId(registrationId)) {
+      return Promise.reject(new Error('Invalid push registration identity'));
+    }
+    return this.authFetch<unknown>(
+      'console',
+      `/api/notifications/push/registrations/${pathPart(registrationId)}`,
+      { method: 'DELETE', signal },
+    ).then((raw) => {
+      if (
+        !isRecord(raw) ||
+        raw.schema_version !== 1 ||
+        raw.revoked !== true ||
+        raw.registration_id !== registrationId
+      ) {
+        throw new ApiError(502, 'Invalid push revocation response');
+      }
+      return { schema_version: 1 as const, revoked: true as const, registration_id: registrationId };
+    });
+  }
+
+  mobilePushDigest(signal?: AbortSignal): Promise<MobilePushDigest> {
+    return this.authFetch<unknown>('console', '/api/notifications/push/digest', {
+      signal,
+    }).then((raw) => readMobilePushDigest(raw));
   }
 }

@@ -26,6 +26,7 @@ import { ToolCallCard } from '../components/ToolCallCard';
 import { ReplySpeechButton } from '../components/ReplySpeechButton';
 import { AiUsageReadout } from '../components/AiUsageReadout';
 import { NativeVoiceInput } from '../components/NativeVoiceInput';
+import { VoiceCallPanel } from '../components/VoiceCallPanel';
 import { stopReplySpeech } from '../audio/replySpeech';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
@@ -75,6 +76,7 @@ export function ChatScreen() {
   const [memLoading, setMemLoading] = useState(false);
 
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceCallActive, setVoiceCallActive] = useState(false);
   const [voiceSessionId, setVoiceSessionId] = useState<string | null>(null);
   const [voicePartial, setVoicePartial] = useState('');
   const [voiceDraftText, setVoiceDraftText] = useState('');
@@ -449,7 +451,46 @@ export function ChatScreen() {
             <Text style={styles.historyTitle}>Voice Draft</Text>
             {voiceBusy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
           </View>
-          <NativeVoiceInput key={conversationId ?? 'new'} onUseDraft={setInput} disabled={sending || voiceSessionId !== null} />
+          <NativeVoiceInput
+            key={conversationId ?? 'new'}
+            onUseDraft={setInput}
+            disabled={sending || voiceSessionId !== null || voiceCallActive}
+          />
+          <VoiceCallPanel
+            key={`vcall-${conversationId ?? 'new'}`}
+            disabled={sending || voiceSessionId !== null}
+            conversationId={conversationId}
+            selectedProfileId={selectedProfileId}
+            maxModelCalls={maxModelCalls}
+            onActiveChange={setVoiceCallActive}
+            onTurnDispatched={(reqId, userText) => {
+              setMessages((prev) => [
+                ...prev,
+                { id: `u-${reqId}`, role: 'user', content: userText },
+              ]);
+            }}
+            onTurnCompleted={({ requestId, response }) => {
+              setConversationId(response.conversation_id);
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: `a-${requestId}`,
+                  role: 'assistant',
+                  content: response.text,
+                  toolCalls: response.tool_calls,
+                  backend: response.ai_backend,
+                  modelCalls: response.model_calls ?? null,
+                  aiUsage: response.ai_usage ?? null,
+                  profileId:
+                    typeof response.ai_profile_id === 'string' &&
+                    /^[a-z0-9][a-z0-9_-]{0,31}$/.exec(response.ai_profile_id)?.[0] ===
+                      response.ai_profile_id
+                      ? response.ai_profile_id
+                      : null,
+                },
+              ]);
+            }}
+          />
           {mode === 'mock' ? <>
           <Text style={styles.mutedText}>Synthetic PCM session demo</Text>
           <View style={styles.profileBar}>
