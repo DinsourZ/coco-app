@@ -99,6 +99,39 @@ describe('Mobile push subscription & catch-up digest contracts', () => {
         recent_terminal_workflows: { count: 0, items: [] },
       }),
     ).toThrow(/Invalid mobile push digest/);
+
+    expect(() =>
+      readMobilePushDigest({
+        schema_version: 1,
+        generated_at: 100,
+        delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+        relay_configured: false,
+        grants_approval_or_control_authority: false,
+        source_status: { approvals: 'AVAILABLE', sentinel: 'BOGUS', workflows: 'AVAILABLE' },
+        owned_pending_approvals: { count: 0, has_more: false, items: [] },
+        active_sentinel_critical: { count: 0, items: [] },
+        recent_terminal_workflows: { count: 0, items: [] },
+      }),
+    ).toThrow(/Invalid mobile push digest/);
+
+    const validWithSource = readMobilePushDigest({
+      schema_version: 1,
+      generated_at: 100,
+      delivery_mode: 'FOREGROUND_DIGEST_ONLY',
+      relay_configured: false,
+      grants_approval_or_control_authority: false,
+      source_status: { approvals: 'AVAILABLE', sentinel: 'UNAVAILABLE', workflows: 'UNCONFIGURED' },
+      extra_untrusted_field: 'dropped',
+      owned_pending_approvals: { count: 0, has_more: false, items: [] },
+      active_sentinel_critical: { count: 0, items: [] },
+      recent_terminal_workflows: { count: 0, items: [] },
+    });
+    expect(validWithSource.source_status).toEqual({
+      approvals: 'AVAILABLE',
+      sentinel: 'UNAVAILABLE',
+      workflows: 'UNCONFIGURED',
+    });
+    expect('extra_untrusted_field' in (validWithSource as unknown as Record<string, unknown>)).toBe(false);
   });
 
   it('calls /api/notifications/push/* over HttpCoCoClient with Bearer auth', async () => {

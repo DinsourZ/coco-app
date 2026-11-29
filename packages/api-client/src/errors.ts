@@ -62,15 +62,44 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
     if (error.status === 404 && error.errorCode === 'CHAT_DEVICE_OFFLINE') {
       return 'The target device is offline. Connect it before sending a device command.';
     }
+    if (error.status === 404 && error.errorCode === 'OTA_RELEASE_NOT_FOUND') {
+      return 'Requested OTA release is not registered in the catalog.';
+    }
     if (error.status === 400 && error.errorCode === 'CONTROL_CONTEXT_INVALID') {
       return 'Control context is invalid. Refresh device state before confirming a command.';
+    }
+    if (error.status === 400 && error.errorCode === 'VOICE_RESET_INVALID') {
+      return 'Invalid voice conversation reset request; refresh device voice status.';
     }
     if (error.status === 400 && error.errorCode === 'OTA_INVALID_CHANNEL') {
       return 'Unsupported OTA release channel.';
     }
+    if (
+      error.status === 400 &&
+      (error.errorCode === 'OTA_SIGNATURE_REJECTED' ||
+        error.errorCode === 'OTA_INVALID_SIGNATURE_ENCODING' ||
+        error.errorCode === 'OTA_INVALID_SIGNATURE_SIZE')
+    ) {
+      return 'OTA release signature verification failed.';
+    }
     if (error.status === 409) {
       if (error.errorCode === 'OTA_DEVICE_CHANGED') {
         return 'Device connection or build profile changed during observation; refresh device readiness.';
+      }
+      if (error.errorCode === 'OTA_PACKAGE_CONFLICT') {
+        return 'A different signed OTA envelope is already registered under this package ID.';
+      }
+      if (error.errorCode === 'OTA_RELEASE_WITHDRAWN') {
+        return 'Withdrawn OTA releases cannot be promoted.';
+      }
+      if (error.errorCode === 'OTA_CHANNEL_ROLLBACK_REFUSED') {
+        return 'Release rollback index is below the active channel anti-rollback floor.';
+      }
+      if (error.errorCode === 'VOICE_CONVERSATION_CHANGED') {
+        return 'Voice conversation changed; refresh device voice status before confirming again.';
+      }
+      if (error.errorCode === 'VOICE_RESET_BUSY') {
+        return 'A voice conversation reset is already in progress; refresh shortly.';
       }
       if (error.errorCode === 'WORKFLOW_BUSY') {
         return 'Workflow capacity is full; wait for a running task to finish.';
@@ -132,9 +161,34 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       return 'Device busy — wait for the current command or press STOP.';
     }
     if (error.status === 429) {
+      if (error.errorCode === 'CREDENTIAL_RATE_LIMITED') {
+        return 'Device credential mutations are rate-limited; wait briefly before retrying.';
+      }
       return 'Too many requests — retry shortly.';
     }
     if (error.status >= 500) {
+      if (error.errorCode === 'OPERATIONS_READ_BUSY') {
+        return 'Operations readiness aggregation is busy; retry shortly.';
+      }
+      if (error.errorCode === 'OTA_READ_BUSY' || error.errorCode === 'OTA_WRITE_BUSY') {
+        return 'OTA catalog capacity is busy; retry shortly.';
+      }
+      if (error.errorCode === 'OTA_CONFIG_CHANGED') {
+        return 'OTA catalog configuration changed during the request; refresh before continuing.';
+      }
+      if (error.errorCode === 'OTA_CATALOG_FULL') {
+        return 'OTA release catalog capacity reached; withdraw unpromoted releases first.';
+      }
+      if (
+        error.errorCode === 'OTA_STORAGE_UNCONFIGURED' ||
+        error.errorCode === 'OTA_STORAGE_UNAVAILABLE' ||
+        error.errorCode === 'OTA_STORAGE_SCHEMA_MISMATCH'
+      ) {
+        return 'OTA catalog storage is unavailable or unconfigured on this backend.';
+      }
+      if (error.errorCode === 'OTA_TRUST_UNCONFIGURED' || error.errorCode === 'OTA_TRUST_KEYS_INVALID') {
+        return 'OTA signing trust ring is unconfigured or invalid on this backend.';
+      }
       if (error.errorCode === 'CHAT_CANCELLATION_CAPACITY') {
         return 'Chat cancellation registry is at capacity. Retry shortly; device STOP remains independently accessible.';
       }

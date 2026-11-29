@@ -192,4 +192,37 @@ describe('HttpCoCoClient backend contract', () => {
     expect(isDefiniteWorkflowRejection(new ApiError(502, 'bad gateway'))).toBe(false);
     expect(isDefiniteWorkflowRejection(new TypeError('network down'))).toBe(false);
   });
+
+  it('maps OTA catalog transaction, voice reset, readiness busy, and credential rate-limit codes safely', () => {
+    expect(operatorErrorMessage(new ApiError(404, 'missing /srv/ota.db', 'OTA_RELEASE_NOT_FOUND'))).toContain(
+      'not registered in the catalog',
+    );
+    expect(operatorErrorMessage(new ApiError(400, 'bad sig', 'OTA_SIGNATURE_REJECTED'))).toContain(
+      'signature verification failed',
+    );
+    expect(operatorErrorMessage(new ApiError(409, 'floor 2 > 1', 'OTA_CHANNEL_ROLLBACK_REFUSED'))).toContain(
+      'anti-rollback floor',
+    );
+    expect(operatorErrorMessage(new ApiError(409, 'withdrawn', 'OTA_RELEASE_WITHDRAWN'))).toContain(
+      'Withdrawn OTA releases',
+    );
+    expect(operatorErrorMessage(new ApiError(409, 'conv changed', 'VOICE_CONVERSATION_CHANGED'))).toContain(
+      'Voice conversation changed',
+    );
+    expect(operatorErrorMessage(new ApiError(429, 'rate limit', 'CREDENTIAL_RATE_LIMITED'))).toContain(
+      'Device credential mutations are rate-limited',
+    );
+    expect(operatorErrorMessage(new ApiError(503, 'busy /var/coco/ota.sqlite3', 'OTA_WRITE_BUSY'))).toBe(
+      'OTA catalog capacity is busy; retry shortly.',
+    );
+    expect(operatorErrorMessage(new ApiError(503, 'cfg changed', 'OTA_CONFIG_CHANGED'))).toContain(
+      'OTA catalog configuration changed',
+    );
+    expect(operatorErrorMessage(new ApiError(503, 'busy', 'OPERATIONS_READ_BUSY'))).toBe(
+      'Operations readiness aggregation is busy; retry shortly.',
+    );
+    expect(operatorErrorMessage(new ApiError(507, 'full', 'OTA_CATALOG_FULL'))).toContain(
+      'catalog capacity reached',
+    );
+  });
 });

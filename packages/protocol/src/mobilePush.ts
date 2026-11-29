@@ -181,9 +181,16 @@ export function readMobilePushDigest(value: unknown): MobilePushDigest {
     !isObj(value) ||
     value.schema_version !== 1 ||
     typeof value.generated_at !== 'number' ||
+    !Number.isFinite(value.generated_at) ||
     !['FOREGROUND_DIGEST_ONLY', 'HYBRID_PUSH_AND_DIGEST'].includes(String(value.delivery_mode)) ||
     typeof value.relay_configured !== 'boolean' ||
     value.grants_approval_or_control_authority !== false ||
+    (value.source_status !== undefined && (
+      !isObj(value.source_status) ||
+      (['approvals', 'sentinel', 'workflows'] as const).some(
+        (k) => !['AVAILABLE', 'UNAVAILABLE', 'UNCONFIGURED'].includes(String((value.source_status as Record<string, unknown>)[k])),
+      )
+    )) ||
     !isObj(value.owned_pending_approvals) ||
     typeof value.owned_pending_approvals.count !== 'number' ||
     typeof value.owned_pending_approvals.has_more !== 'boolean' ||
@@ -197,5 +204,32 @@ export function readMobilePushDigest(value: unknown): MobilePushDigest {
   ) {
     throw new Error('Invalid mobile push digest response');
   }
-  return value as unknown as MobilePushDigest;
+  const sourceStatus = isObj(value.source_status)
+    ? {
+        approvals: value.source_status.approvals as 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED',
+        sentinel: value.source_status.sentinel as 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED',
+        workflows: value.source_status.workflows as 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED',
+      }
+    : undefined;
+  return {
+    ...(sourceStatus ? { source_status: sourceStatus } : {}),
+    schema_version: 1,
+    generated_at: value.generated_at,
+    delivery_mode: value.delivery_mode as MobilePushDigest['delivery_mode'],
+    relay_configured: value.relay_configured,
+    grants_approval_or_control_authority: false,
+    owned_pending_approvals: {
+      count: value.owned_pending_approvals.count,
+      has_more: value.owned_pending_approvals.has_more,
+      items: value.owned_pending_approvals.items as MobilePushDigest['owned_pending_approvals']['items'],
+    },
+    active_sentinel_critical: {
+      count: value.active_sentinel_critical.count,
+      items: value.active_sentinel_critical.items as MobilePushDigest['active_sentinel_critical']['items'],
+    },
+    recent_terminal_workflows: {
+      count: value.recent_terminal_workflows.count,
+      items: value.recent_terminal_workflows.items as MobilePushDigest['recent_terminal_workflows']['items'],
+    },
+  };
 }

@@ -820,6 +820,7 @@ export interface OperationsReadinessReport {
     ai_model_configured: boolean;
     asr_provider: string;
     tts_provider: string;
+    mobile_aac_decoder_ready?: boolean;
   };
   security_summary: {
     overall_posture: 'HARDENED' | 'BASELINE' | 'DEGRADED';
