@@ -14,6 +14,7 @@ import {
 import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
+  validWorkflowTaskId,
   type AiTurnUsage,
   type AiProfileSummary,
   type ChatHistoryContextStatus,
@@ -23,6 +24,7 @@ import {
   type ToolCallRecord,
 } from '@coco/protocol';
 import { ToolCallCard } from '../components/ToolCallCard';
+import { TaskToolTrace } from '../components/TaskToolTrace';
 import { ReplySpeechButton } from '../components/ReplySpeechButton';
 import { AiUsageReadout } from '../components/AiUsageReadout';
 import { NativeVoiceInput } from '../components/NativeVoiceInput';
@@ -35,6 +37,7 @@ interface ChatMessageItem {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  taskId?: string;
   toolCalls?: ToolCallRecord[];
   backend?: string;
   modelCalls?: { used: number; limit: number } | null;
@@ -347,6 +350,7 @@ export function ChatScreen() {
           id: `a-${requestId}`,
           role: 'assistant',
           content: resp.text,
+          taskId: validWorkflowTaskId(resp.task_id) ? resp.task_id : undefined,
           toolCalls: resp.tool_calls,
           backend: resp.ai_backend,
           modelCalls: resp.model_calls ?? null,
@@ -761,6 +765,10 @@ export function ChatScreen() {
               <ToolCallCard key={`${item.id}-tc-${idx}`} call={call} />
             ))}
             {item.backend === 'openai_compatible' ? <AiUsageReadout usage={item.aiUsage} /> : null}
+            {item.taskId ? <View>
+              <Text selectable style={styles.mutedText}>Request task: {item.taskId}</Text>
+              <TaskToolTrace taskId={item.taskId} />
+            </View> : null}
             {item.role === 'assistant' ? <ReplySpeechButton text={item.content} /> : null}
           </View>
         )}

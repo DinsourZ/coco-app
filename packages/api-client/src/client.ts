@@ -16,6 +16,8 @@ import {
   readReplyWav,
   readAiTurnUsage,
   readTaskTrace,
+  readOwnedTaskHistory,
+  type OwnedTaskHistory,
   validTaskTraceId,
   validWorkflowTaskId,
   readWithdrawnApproval,
@@ -669,6 +671,19 @@ export class HttpCoCoClient implements CoCoClient {
 
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList> {
     return this.workflowRequest('/api/workflows', { signal }, readRecentWorkflows);
+  }
+
+  ownedTaskHistory(signal?: AbortSignal): Promise<OwnedTaskHistory> {
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/operations/tasks?mine=true&limit=20', { signal }, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Task history unavailable', 'TASK_HISTORY_UNAVAILABLE');
+      }
+      const value = await readExactJson(response, 131072);
+      if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Task history scope changed');
+      return readOwnedTaskHistory(value);
+    });
   }
 
   private workflowRequest<T>(path: string, init: RequestInit, decode: (value: unknown) => T): Promise<T> {

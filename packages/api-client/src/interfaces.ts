@@ -34,6 +34,7 @@ import type {
   OperatorIdentityInfo,
   OwnedApproval,
   OwnedApprovals,
+  OwnedTaskHistory,
   RevokedDeviceCredential,
   SavedTranscript,
   SecurityGovernanceLog,
@@ -152,6 +153,7 @@ export interface CoCoClient {
   ): Promise<{ deleted: true; memory_id: string; key: string }>;
 
   // Bounded multi-step workflows
+  ownedTaskHistory(signal?: AbortSignal): Promise<OwnedTaskHistory>;
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
   getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
   workflowResult(taskId: string, signal?: AbortSignal): Promise<WorkflowFinalResult>;

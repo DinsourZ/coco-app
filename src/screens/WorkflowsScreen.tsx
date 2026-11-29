@@ -21,6 +21,7 @@ import {
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
 import { TaskToolTrace } from '../components/TaskToolTrace';
+import { TaskHistoryPanel } from '../components/TaskHistoryPanel';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
 
@@ -719,6 +720,7 @@ function WorkflowSession({ initialWorkflow, initialTaskId, watchedTaskId, onWatc
         ) : null}
       </View>
 
+      <TaskHistoryPanel />
       <View style={styles.headerRow}>
         <Text style={styles.sectionSubtitle}>Recent Workflows ({recentTasks.length})</Text>
         {loading ? <ActivityIndicator size="small" color={colors.accent} /> : null}

@@ -33,6 +33,7 @@ import {
   type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
+  type OwnedTaskHistory,
   type RevokedDeviceCredential,
   type SavedTranscript,
   type SecurityGovernanceLog,
@@ -914,10 +915,17 @@ export class MockCoCoClient implements CoCoClient {
   }
 
   async taskTrace(taskId: string): Promise<TaskTrace> {
-    if (!this.workflows.has(taskId)) throw new ApiError(404, 'Mock task not retained');
+    if (!this.workflows.has(taskId) && taskId !== 'mock-retained-chat-task') throw new ApiError(404, 'Mock task not retained');
     // This mock never executed a real workflow tool: do not invent evidence.
     return { schema_version: 1, task_id: taskId, scope: 'RETAINED_AUDIT', storage: 'PROCESS_LOCAL',
       generated_at: Date.now() / 1000, coverage: 'INCOMPLETE', coverage_reasons: ['NO_RETAINED_LINKED_EVIDENCE'], truncated: false, steps: [] };
+  }
+
+  async ownedTaskHistory(): Promise<OwnedTaskHistory> {
+    const now = Date.now() / 1000;
+    return { configured: false, tasks: [{ id: 'mock-retained-chat-task', kind: 'chat', status: 'uncertain', createdAt: now - 120,
+      updatedAt: now - 60, summary: 'Synthetic interrupted request fixture', resultSummary: null,
+      errorCategory: 'SYNTHETIC_INTERRUPTION', parentId: null }] };
   }
 
   private workflowIntent(req: WorkflowLaunchRequest, parent: string | null): string {
