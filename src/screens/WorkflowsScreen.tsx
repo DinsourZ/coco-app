@@ -29,16 +29,23 @@ const toolStatus = {
   pending_approval: 'Awaiting approval', blocked: 'Blocked', failed: 'Failed',
 };
 
-export function WorkflowsScreen() {
+interface WorkflowScreenProps {
+  initialWorkflow?: WorkflowSnapshot | null;
+  watchedTaskId?: string | null;
+  onWatch?(snapshot: WorkflowSnapshot): void;
+  onObservation?(snapshot: WorkflowSnapshot): void;
+}
+
+export function WorkflowsScreen(props: WorkflowScreenProps) {
   const { client, authRevision, mode } = useCoCo();
   const scope = useRef({ client, authRevision, mode, version: 0 });
   if (scope.current.client !== client || scope.current.authRevision !== authRevision || scope.current.mode !== mode) {
     scope.current = { client, authRevision, mode, version: scope.current.version + 1 };
   }
-  return <WorkflowSession key={scope.current.version} />;
+  return <WorkflowSession key={scope.current.version} {...props} />;
 }
 
-function WorkflowSession() {
+function WorkflowSession({ initialWorkflow, watchedTaskId, onWatch, onObservation }: WorkflowScreenProps) {
   const {
     client,
     mode,
@@ -57,7 +64,8 @@ function WorkflowSession() {
   const [reviewEachStep, setReviewEachStep] = useState(false);
 
   const [recentTasks, setRecentTasks] = useState<WorkflowTaskSummary[]>([]);
-  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(null);
+  const [activeWorkflow, setActiveWorkflow] = useState<WorkflowSnapshot | null>(initialWorkflow ?? null);
+  const publish = useRef(onObservation); publish.current = onObservation;
   const [runtimeStatus, setRuntimeStatus] = useState<WorkflowRuntimeStatus | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<WorkflowQueryItem[] | null>(null);
@@ -102,6 +110,7 @@ function WorkflowSession() {
   }
   const show = (workflow: WorkflowSnapshot) => {
     selected.current = workflow; setActiveWorkflow(workflow); setObservedAt(Date.now());
+    publish.current?.(workflow);
   };
   const finishRead = (controller: AbortController) => {
     if (read.current !== controller) return;
@@ -514,6 +523,10 @@ function WorkflowSession() {
               }
             />
           </View>
+          {onWatch ? <Pressable style={styles.refreshBtn} disabled={!ready || watchedTaskId === activeWorkflow.task.task_id}
+            accessibilityRole="button" onPress={() => { if (current()) onWatch(activeWorkflow); }}>
+            <Text style={styles.refreshBtnText}>{watchedTaskId === activeWorkflow.task.task_id ? 'Following across tabs' : 'Follow across tabs'}</Text>
+          </Pressable> : null}
           <Text style={styles.metaText}>
             Rev {activeWorkflow.revision} · Steps {activeWorkflow.completed_steps}/
             {activeWorkflow.total_steps} · Storage {activeWorkflow.storage}
