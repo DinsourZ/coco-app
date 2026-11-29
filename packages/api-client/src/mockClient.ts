@@ -28,6 +28,7 @@ import {
   type LanguageSettings,
   type MotionAction,
   type MotionCommandResponse,
+  type MobileVoiceAvailability,
   type OperationsReadinessReport,
   type OperatorIdentityInfo,
   type OwnedApproval,
@@ -1043,6 +1044,12 @@ export class MockCoCoClient implements CoCoClient {
     found.state = 'CANCEL_REQUESTED';
     found.cancellation_requested = true;
     return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
+  }
+
+  async mobileVoiceAvailability(): Promise<MobileVoiceAvailability> {
+    return { schema_version: 1, state: 'UNAVAILABLE', reason: 'ASR_UNAVAILABLE', basis: 'CONFIGURATION',
+      microphone_verified: false, language: 'en-US', generation: 0, content_type: 'audio/mp4', codec: 'aac',
+      max_encoded_bytes: 131072, max_decoded_bytes: 262144, max_recording_ms: 7000 };
   }
 
   async transcribeMobileDraft(): Promise<VoiceDraftTranscription> {

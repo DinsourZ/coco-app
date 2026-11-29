@@ -21,6 +21,8 @@ import {
   readWithdrawnApproval,
   readWorkflowFinalResult,
   readMobileDraft,
+  readMobileVoiceAvailability,
+  type MobileVoiceAvailability,
   validateMobileRecording,
   validApprovalId,
   validChatRequestId,
@@ -771,12 +773,9 @@ export class HttpCoCoClient implements CoCoClient {
     });
   }
 
-  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription> {
-    validateMobileRecording(m4a);
+  private mobileVoiceRequest<T>(init: RequestInit, decode: (value: unknown) => T): Promise<T> {
     const revision = this.auth.getRevision('console');
-    return this.authFetch('console', '/api/voice/transcribe/mobile', {
-      method: 'POST', signal, headers: { 'Content-Type': 'audio/mp4' }, body: m4a as unknown as BodyInit,
-    }, async response => {
+    return this.authFetch('console', '/api/voice/transcribe/mobile', init, async response => {
       if (!response.ok) {
         let code: string | undefined;
         try {
@@ -787,9 +786,19 @@ export class HttpCoCoClient implements CoCoClient {
         throw new ApiError(response.status, 'Voice draft unavailable', code);
       }
       const value = await readExactJson(response, 32768);
-      if (signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Voice draft scope changed');
-      return readMobileDraft(value);
+      if (init.signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Voice draft scope changed');
+      return decode(value);
     });
+  }
+
+  mobileVoiceAvailability(signal?: AbortSignal): Promise<MobileVoiceAvailability> {
+    return this.mobileVoiceRequest({ signal }, readMobileVoiceAvailability);
+  }
+
+  transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription> {
+    validateMobileRecording(m4a);
+    return this.mobileVoiceRequest({ method: 'POST', signal, headers: { 'Content-Type': 'audio/mp4' },
+      body: m4a as unknown as BodyInit }, readMobileDraft);
   }
 
   fetchReplySpeechWav(

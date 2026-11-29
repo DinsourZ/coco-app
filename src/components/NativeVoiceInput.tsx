@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { operatorErrorMessage } from '@coco/api-client';
+import { ApiError, operatorErrorMessage } from '@coco/api-client';
 import { MOBILE_RECORDING_MS } from '@coco/protocol';
 import { useCoCo } from '../context/CoCoContext';
 import type { NativeVoiceCapture } from '../audio/nativeVoiceCapture';
@@ -79,6 +79,9 @@ function ScopedVoiceInput({ onUseDraft, disabled, scopeCurrent }: {
       cancel(); if (current()) { setPhase('idle'); setError('Microphone setup timed out. Tap Record again when ready.'); }
     }, 20000);
     try {
+      const availability = await client.mobileVoiceAvailability(job.controller.signal);
+      if (!current() || owner.current !== job || job.controller.signal.aborted) return;
+      if (availability.state !== 'CONFIGURED') throw new ApiError(503, 'Voice unavailable', availability.reason ?? 'ASR_UNAVAILABLE');
       const { prepareNativeVoiceCapture } = await import('../audio/nativeVoiceCapture');
       if (!current() || owner.current !== job) return;
       const capture = await prepareNativeVoiceCapture(job.controller.signal, {
@@ -94,7 +97,8 @@ function ScopedVoiceInput({ onUseDraft, disabled, scopeCurrent }: {
     } catch (err) {
       if (current() && owner.current === job) {
         cancel(); setPhase('idle');
-        setError(err instanceof Error && err.message === 'Microphone permission required'
+        setError(err instanceof ApiError ? operatorErrorMessage(err, 'Phone voice transcription is unavailable on this server.')
+          : err instanceof Error && err.message === 'Microphone permission required'
           ? 'Allow microphone access in phone settings to record a voice draft.'
           : 'Microphone unavailable. Check permission and install a native build with recording support.');
       }

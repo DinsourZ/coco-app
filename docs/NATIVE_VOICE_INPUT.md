@@ -6,6 +6,10 @@ then Stop & transcribe (or wait seven seconds). Review/edit the returned draft,
 choose Use draft and press the normal Send button. Recording does not send a
 chat, invoke tools, or issue device actions. Live Mode and Console access are
 required. Mock session controls are explicitly synthetic and do not open a mic.
+Before opening the mic, the App reads `GET /api/voice/transcribe/mobile`.
+Unavailable recognition, a missing decoder or an unsupported older server
+leaves the microphone closed and reports the setup issue. `CONFIGURED` is a
+configuration observation, never a claim of microphone/recognition quality.
 
 The phone sends mono 22.05-kHz, 32-kbit/s AAC in an M4A container to the private
 backend `POST /api/voice/transcribe/mobile` with `Content-Type: audio/mp4` and

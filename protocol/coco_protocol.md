@@ -118,6 +118,12 @@ authorized decisions remain in the existing Approvals tab.
 
 ## Native mobile voice drafts
 
+`GET /api/voice/transcribe/mobile` reads current configuration and fixed v1
+codec/size/recording limits. `state=CONFIGURED` has `reason=null`; `UNAVAILABLE`
+has `ASR_DECODER_UNAVAILABLE`, `ASR_UNAVAILABLE` or `ASR_BUSY`. `basis` is
+`CONFIGURATION` and `microphone_verified` is always false. The observation
+does not reserve capacity; POST rechecks all availability and ownership.
+
 `POST /api/voice/transcribe/mobile`: Console-authenticated raw `audio/mp4`
 (AAC/M4A), at most 131,072 bytes. Uses the existing
 `VoiceDraftTranscription` response; byte count/duration describe decoded mono

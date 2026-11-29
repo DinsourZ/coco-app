@@ -3,6 +3,34 @@ import type { VoiceDraftTranscription } from './types';
 export const MAX_MOBILE_RECORDING_BYTES = 131072;
 export const MOBILE_RECORDING_MS = 7000;
 
+export interface MobileVoiceAvailability {
+  schema_version: 1;
+  state: 'CONFIGURED' | 'UNAVAILABLE';
+  reason: 'ASR_DECODER_UNAVAILABLE' | 'ASR_UNAVAILABLE' | 'ASR_BUSY' | null;
+  basis: 'CONFIGURATION';
+  microphone_verified: false;
+  language: 'zh-CN' | 'en-US';
+  generation: number;
+  content_type: 'audio/mp4'; codec: 'aac';
+  max_encoded_bytes: 131072; max_decoded_bytes: 262144; max_recording_ms: 7000;
+}
+
+export function readMobileVoiceAvailability(value: unknown): MobileVoiceAvailability {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid voice availability');
+  const v = value as Record<string, unknown>;
+  const exact = (value: unknown, expected: number) => value === expected || value === BigInt(expected);
+  const generation = typeof v.generation === 'bigint' ? Number(v.generation) : v.generation;
+  if (!exact(v.schema_version, 1) || !['CONFIGURED', 'UNAVAILABLE'].includes(v.state as string)
+    || (v.state === 'CONFIGURED' ? v.reason !== null : !['ASR_DECODER_UNAVAILABLE', 'ASR_UNAVAILABLE', 'ASR_BUSY'].includes(v.reason as string))
+    || v.basis !== 'CONFIGURATION' || v.microphone_verified !== false || !['zh-CN', 'en-US'].includes(v.language as string)
+    || typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0
+    || v.content_type !== 'audio/mp4' || v.codec !== 'aac' || !exact(v.max_encoded_bytes, MAX_MOBILE_RECORDING_BYTES)
+    || !exact(v.max_decoded_bytes, 262144) || !exact(v.max_recording_ms, MOBILE_RECORDING_MS)) throw new Error('Invalid voice availability');
+  return { schema_version: 1, state: v.state as MobileVoiceAvailability['state'], reason: v.reason as MobileVoiceAvailability['reason'],
+    basis: 'CONFIGURATION', microphone_verified: false, language: v.language as MobileVoiceAvailability['language'], generation,
+    content_type: 'audio/mp4', codec: 'aac', max_encoded_bytes: 131072, max_decoded_bytes: 262144, max_recording_ms: 7000 };
+}
+
 export function validateMobileRecording(audio: Uint8Array): void {
   if (!(audio instanceof Uint8Array) || audio.byteLength < 16 || audio.byteLength > MAX_MOBILE_RECORDING_BYTES
     || audio[4] !== 102 || audio[5] !== 116 || audio[6] !== 121 || audio[7] !== 112) {

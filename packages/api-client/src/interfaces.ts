@@ -25,6 +25,7 @@ import type {
   LanguageSettings,
   MotionAction,
   MotionCommandResponse,
+  MobileVoiceAvailability,
   OperationsReadinessReport,
   OperatorIdentityInfo,
   OwnedApproval,
@@ -161,6 +162,7 @@ export interface CoCoClient {
   taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace>;
 
   // Private bounded voice draft ASR & validated WAV speech synthesis
+  mobileVoiceAvailability(signal?: AbortSignal): Promise<MobileVoiceAvailability>;
   transcribeMobileDraft(m4a: Uint8Array, signal?: AbortSignal): Promise<VoiceDraftTranscription>;
   transcribePcm16Draft(
     pcm16Mono16k: Uint8Array,
