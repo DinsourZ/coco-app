@@ -171,6 +171,12 @@ describe('HttpCoCoClient backend contract', () => {
     expect(operatorErrorMessage(new ApiError(503, 'raw', 'WORKFLOW_SHUTTING_DOWN'))).toMatch(
       /Workflow service is shutting down/,
     );
+    expect(operatorErrorMessage(new ApiError(409, 'raw', 'OTA_DEVICE_CHANGED'))).toMatch(
+      /Device connection or build profile changed during observation/,
+    );
+    expect(operatorErrorMessage(new ApiError(400, 'raw', 'OTA_INVALID_CHANNEL'))).toMatch(
+      /Unsupported OTA release channel/,
+    );
   });
 
   it('distinguishes pre-admission workflow rejections from uncertain outcomes', () => {

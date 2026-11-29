@@ -65,7 +65,13 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
     if (error.status === 400 && error.errorCode === 'CONTROL_CONTEXT_INVALID') {
       return 'Control context is invalid. Refresh device state before confirming a command.';
     }
+    if (error.status === 400 && error.errorCode === 'OTA_INVALID_CHANNEL') {
+      return 'Unsupported OTA release channel.';
+    }
     if (error.status === 409) {
+      if (error.errorCode === 'OTA_DEVICE_CHANGED') {
+        return 'Device connection or build profile changed during observation; refresh device readiness.';
+      }
       if (error.errorCode === 'WORKFLOW_BUSY') {
         return 'Workflow capacity is full; wait for a running task to finish.';
       }

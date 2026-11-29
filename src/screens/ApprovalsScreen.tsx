@@ -330,7 +330,9 @@ export function ApprovalsScreen() {
               Workflows: {readiness.workflow_summary.available}/
               {readiness.workflow_summary.max_active} slots · Fleet Online:{' '}
               {readiness.fleet_and_aec.online_devices}/{readiness.fleet_and_aec.registered_devices}{' '}
-              (AEC sample {readiness.fleet_and_aec.aec_reported_online}) · HIL:{' '}
+              (current {readiness.fleet_and_aec.status_current_online ?? 0}, AEC sample{' '}
+              {readiness.fleet_and_aec.aec_reported_online}) · Push Subs:{' '}
+              {readiness.mobile_push_summary?.active_subscriptions ?? 0} · HIL:{' '}
               {readiness.hil_summary.records} rec (
               {readiness.hil_summary.all_hardware_verified ? 'VERIFIED' : 'UNVERIFIED'})
             </Text>

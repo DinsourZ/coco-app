@@ -1643,6 +1643,8 @@ export class MockCoCoClient implements CoCoClient {
       fleet_and_aec: {
         registered_devices: this.deviceList.length,
         online_devices: this.deviceList.filter((d) => d.online).length,
+        status_current_online: this.deviceList.filter((d) => d.online).length,
+        status_not_current_online: 0,
         motion_locked_devices: this.deviceList.filter((d) => d.dangerous_control_enabled === false)
           .length,
         aec_reported_online: 1,
@@ -1650,6 +1652,12 @@ export class MockCoCoClient implements CoCoClient {
         aec_unknown_online: 0,
         aec_filtered_software_online: 1,
         aec_scope: 'SOFTWARE_SAMPLE',
+      },
+      mobile_push_summary: {
+        active_subscriptions: 0,
+        max_total: 256,
+        relay_configured: false,
+        grants_approval_or_control_authority: false,
       },
       hil_summary: {
         records: 0,

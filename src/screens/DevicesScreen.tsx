@@ -63,6 +63,7 @@ export function DevicesScreen() {
   const [govOpen, setGovOpen] = useState(false);
   const [govLoading, setGovLoading] = useState(false);
   const [otaReadiness, setOtaReadiness] = useState<DeviceOtaReadinessSummary | null>(null);
+  const [otaReadinessError, setOtaReadinessError] = useState<string | null>(null);
   const [pkiCerts, setPkiCerts] = useState<DevicePkiCertificateSummary[]>([]);
   const [timelineItems, setTimelineItems] = useState<UnifiedTimelineItem[]>([]);
   const [timelineUnread, setTimelineUnread] = useState(0);
@@ -84,12 +85,16 @@ export function DevicesScreen() {
     if (mode === 'live' && !authStore.hasToken('console')) return;
     setGovLoading(true);
     const requestedAt = sampleClock();
+    let nextOtaError: string | null = null;
     try {
       const [tl, pki, ota, notices, receipts, vh] = await Promise.all([
         client.deviceTimeline({ deviceId: selectedDeviceId, limit: 25 }).catch(() => null),
         client.devicePkiCertificates(selectedDeviceId ?? undefined).catch(() => null),
         selectedDeviceId
-          ? client.deviceOtaReadiness(selectedDeviceId, 'stable').catch(() => null)
+          ? client.deviceOtaReadiness(selectedDeviceId, 'stable').catch((err: unknown) => {
+              nextOtaError = operatorErrorMessage(err, 'OTA readiness check unavailable.');
+              return null;
+            })
           : Promise.resolve(null),
         client.sentinelNotifications().catch(() => null),
         client.sentinelNoticeReceipts().catch(() => null),
@@ -102,6 +107,7 @@ export function DevicesScreen() {
       setTimelineUnread(tl?.unacknowledged_count ?? 0);
       setPkiCerts(pki?.certificates ?? []);
       setOtaReadiness(ota);
+      setOtaReadinessError(nextOtaError);
       setSentinelNotices(notices?.events ?? []);
       setSyncedReceiptKeys(new Set(receipts?.keys ?? []));
       setVoiceHealth(vh);
@@ -563,6 +569,8 @@ export function DevicesScreen() {
               {otaReadiness.device_source} · blockers=
               {otaReadiness.blockers.join(',') || 'none'} · autoFlash=false
             </Text>
+          ) : otaReadinessError ? (
+            <Text style={styles.warnText}>{otaReadinessError}</Text>
           ) : (
             <Text style={styles.mutedText}>OTA readiness unconfigured or no target selected.</Text>
           )}

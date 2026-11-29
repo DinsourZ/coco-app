@@ -851,12 +851,20 @@ export interface OperationsReadinessReport {
   fleet_and_aec: {
     registered_devices: number;
     online_devices: number;
+    status_current_online?: number;
+    status_not_current_online?: number;
     motion_locked_devices: number;
     aec_reported_online: number;
     aec_stale_online: number;
     aec_unknown_online: number;
     aec_filtered_software_online: number;
     aec_scope: 'SOFTWARE_SAMPLE';
+  };
+  mobile_push_summary?: {
+    active_subscriptions: number;
+    max_total: number;
+    relay_configured: boolean;
+    grants_approval_or_control_authority: false;
   };
   hil_summary: {
     records: number;
