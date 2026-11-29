@@ -6,3 +6,5 @@ export * from './chatCancellation';
 export * from './ownedApprovals';
 export * from './approvalResponses';
 export * from './deviceObservation';
+export * from './workflowResult';
+export * from './aecObservation';

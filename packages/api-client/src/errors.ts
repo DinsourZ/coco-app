@@ -43,6 +43,18 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       if (error.errorCode === 'CHAT_HISTORY_BUSY') {
         return 'This conversation is currently busy. Wait for the active request to finish.';
       }
+      if (error.errorCode === 'CHAT_HISTORY_INCOMPLETE') {
+        return 'Conversation history integrity could not be confirmed; request was not admitted. Start a New Chat and restate required context.';
+      }
+      if (error.errorCode === 'CHAT_HISTORY_GAP') {
+        return 'Previous turn may still be running or unconfirmed; request was not admitted. Check prior tool/device outcomes first, then start a New Chat without blindly replaying actions.';
+      }
+      if (error.errorCode === 'CHAT_HISTORY_CONTEXT_TOO_LARGE') {
+        return 'Latest saved turns exceed the model context budget; request was not admitted. Saved history remains viewable; start a New Chat to continue.';
+      }
+      if (error.errorCode === 'CHAT_HISTORY_CHANGED') {
+        return 'Conversation history changed during execution; outcome and save state are unconfirmed. Inspect tool/device status before starting a New Chat.';
+      }
       if (error.errorCode === 'CHAT_STOP_SUPERSEDED') {
         return 'This chat request was stopped. Send a new command only when ready.';
       }

@@ -7,10 +7,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { operatorErrorMessage } from '@coco/api-client';
 import type {
   Approval,
   AuditStreamRecord,
+  OperationsReadinessReport,
   OwnedApproval,
   SecurityGovernanceLog,
   SecurityPostureSummary,
@@ -27,6 +29,8 @@ export function ApprovalsScreen() {
   const [approverQueue, setApproverQueue] = useState<Approval[]>([]);
   const [posture, setPosture] = useState<SecurityPostureSummary | null>(null);
   const [coverage, setCoverage] = useState<StoreCoverageSummary | null>(null);
+  const [readiness, setReadiness] = useState<OperationsReadinessReport | null>(null);
+  const [readinessCopied, setReadinessCopied] = useState(false);
   const [govLog, setGovLog] = useState<SecurityGovernanceLog | null>(null);
   const [toolAuditCount, setToolAuditCount] = useState<number | null>(null);
 
@@ -40,11 +44,13 @@ export function ApprovalsScreen() {
   const canReadAudit = mode === 'mock' || authStore.hasToken('audit');
 
   const refreshAll = useCallback(async () => {
+    setReadinessCopied(false);
     if (!client) {
       setOwned([]);
       setApproverQueue([]);
       setPosture(null);
       setCoverage(null);
+      setReadiness(null);
       setGovLog(null);
       setToolAuditCount(null);
       return;
@@ -53,10 +59,11 @@ export function ApprovalsScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [ownedRes, postureRes, covRes, queueRes, govRes, toolsRes] = await Promise.all([
+      const [ownedRes, postureRes, covRes, readyRes, queueRes, govRes, toolsRes] = await Promise.all([
         canReadConsole ? client.ownedApprovals() : Promise.resolve(null),
         canReadConsole ? client.securityPosture().catch(() => null) : Promise.resolve(null),
         canReadConsole ? client.operationsBackupCoverage().catch(() => null) : Promise.resolve(null),
+        canReadConsole ? client.operationsReadinessReport().catch(() => null) : Promise.resolve(null),
         canReadApprover ? client.approvals() : Promise.resolve(null),
         canReadAudit ? client.securityGovernanceLog(25) : Promise.resolve(null),
         canReadAudit ? client.toolAudit().catch((): AuditStreamRecord[] => []) : Promise.resolve(null),
@@ -65,6 +72,7 @@ export function ApprovalsScreen() {
       setOwned(ownedRes ? ownedRes.approvals : []);
       setPosture(postureRes);
       setCoverage(covRes);
+      setReadiness(readyRes);
       setApproverQueue(queueRes ?? []);
       setGovLog(govRes);
       setToolAuditCount(toolsRes ? toolsRes.length : null);
@@ -297,6 +305,35 @@ export function ApprovalsScreen() {
                 Unmapped Stores: {coverage.uncovered_stores.join(', ')}
               </Text>
             ) : null}
+          </View>
+        ) : null}
+
+        {readiness ? (
+          <View style={styles.postureBox}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.label}>
+                Cross-Subsystem Readiness: {readiness.overall_readiness}
+              </Text>
+              <Pressable
+                style={styles.btn}
+                onPress={async () => {
+                  await Clipboard.setStringAsync(JSON.stringify(readiness, null, 2));
+                  setReadinessCopied(true);
+                }}
+              >
+                <Text style={styles.btnText}>
+                  {readinessCopied ? 'Copied JSON' : 'Copy Redacted JSON'}
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={styles.mutedText}>
+              Workflows: {readiness.workflow_summary.available}/
+              {readiness.workflow_summary.max_active} slots · Fleet Online:{' '}
+              {readiness.fleet_and_aec.online_devices}/{readiness.fleet_and_aec.registered_devices}{' '}
+              (AEC sample {readiness.fleet_and_aec.aec_reported_online}) · HIL:{' '}
+              {readiness.hil_summary.records} rec (
+              {readiness.hil_summary.all_hardware_verified ? 'VERIFIED' : 'UNVERIFIED'})
+            </Text>
           </View>
         ) : null}
 

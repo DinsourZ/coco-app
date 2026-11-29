@@ -20,6 +20,7 @@ import {
   type DevicePairingTicket,
   type DevicePairingTicketList,
   type DevicePkiCertificateList,
+  type DeviceVoiceHealth,
   type HealthInfo,
   type InteractionExecutionResult,
   type InteractionPresetId,
@@ -27,6 +28,7 @@ import {
   type LanguageSettings,
   type MotionAction,
   type MotionCommandResponse,
+  type OperationsReadinessReport,
   type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
@@ -46,6 +48,7 @@ import {
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
+  type WorkflowFinalResult,
   type WorkflowLaunchRequest,
   type WorkflowQueryPage,
   type WorkflowQueryRequest,
@@ -228,6 +231,7 @@ export class MockCoCoClient implements CoCoClient {
     ];
 
     const seedTaskId = 'wf-mock-001';
+    const doneTaskId = 'wf-mock-002';
     this.workflows = new Map([
       [
         seedTaskId,
@@ -257,6 +261,36 @@ export class MockCoCoClient implements CoCoClient {
           total_steps: 2,
           effects_confirmed: false,
           automatic_replay: false,
+        },
+      ],
+      [
+        doneTaskId,
+        {
+          schema_version: 1,
+          task: {
+            task_id: doneTaskId,
+            status: 'succeeded',
+            summary: '[Mock] Fleet readiness and AEC software posture summarized.',
+            updated_at: now - 30,
+          },
+          model_calls: { used: 2, limit: 8, source: 'CHECKPOINT' },
+          requested_profile_id: 'default-local',
+          response_profile_id: 'default-local',
+          conversation_id: `workflow.${doneTaskId}`,
+          storage: 'PERSISTED',
+          revision: 3,
+          plan: {
+            goal: 'Generate daily fleet & AEC readiness digest',
+            steps: [
+              { text: 'Read online device diagnostics', status: 'done' },
+              { text: 'Compile redacted operator summary', status: 'done' },
+            ],
+          },
+          completed_steps: 2,
+          total_steps: 2,
+          effects_confirmed: true,
+          automatic_replay: false,
+          state: 'SUCCEEDED',
         },
       ],
     ]);
@@ -398,6 +432,8 @@ export class MockCoCoClient implements CoCoClient {
     return {
       conversation_id: id,
       messages: [...item.messages],
+      history_format: 2,
+      context_status: 'READY',
     };
   }
 
@@ -820,6 +856,48 @@ export class MockCoCoClient implements CoCoClient {
     const found = this.workflows.get(taskId);
     if (!found) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
     return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
+  }
+
+  async workflowResult(taskId: string): Promise<WorkflowFinalResult> {
+    const found = this.workflows.get(taskId);
+    if (!found) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
+    const status = found.task.status as
+      | 'admitted'
+      | 'running'
+      | 'succeeded'
+      | 'failed'
+      | 'cancelled'
+      | 'uncertain';
+    if (status === 'succeeded') {
+      const text =
+        `[Mock Complete Final Reply — ${taskId}]\n` +
+        `Goal: ${found.plan?.goal ?? 'n/a'}\n` +
+        `Completed ${found.completed_steps}/${found.total_steps} step(s). ` +
+        'All secret patterns are redacted before persistence; software summaries do not establish hardware verification.';
+      const chars = Array.from(text).length;
+      const bytes = new TextEncoder().encode(text).byteLength;
+      return {
+        schema_version: 1,
+        task_id: taskId,
+        storage: found.storage,
+        state: 'AVAILABLE',
+        status: 'succeeded',
+        text,
+        text_chars: chars,
+        text_bytes: bytes,
+      };
+    }
+    const pending = status === 'admitted' || status === 'running';
+    return {
+      schema_version: 1,
+      task_id: taskId,
+      storage: found.storage,
+      state: pending ? 'NOT_READY' : 'UNAVAILABLE',
+      status,
+      text: null,
+      text_chars: null,
+      text_bytes: null,
+    };
   }
 
   async launchWorkflow(req: WorkflowLaunchRequest): Promise<WorkflowSnapshot> {
@@ -1437,6 +1515,156 @@ export class MockCoCoClient implements CoCoClient {
           ops_label: 'ota_releases',
         },
       ],
+    };
+  }
+
+  async operationsReadinessReport(): Promise<OperationsReadinessReport> {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      generated_at: now,
+      overall_readiness: 'ATTENTION_REQUIRED',
+      attention_codes: ['HIL_HARDWARE_UNVERIFIED'],
+      boundaries: {
+        secrets_included: false,
+        paths_included: false,
+        hardware_safety_confirmed: false,
+        acoustic_full_duplex_verified: false,
+      },
+      ai_and_voice: {
+        ai_configured: false,
+        ai_model_configured: true,
+        asr_provider: 'unconfigured',
+        tts_provider: 'fake_or_disabled',
+      },
+      security_summary: {
+        overall_posture: 'HARDENED',
+        operator_auth_mode: 'managed_identities',
+        all_roles_configured: true,
+        credential_mode: 'per_device',
+        mtls_required: true,
+        pki_ready: true,
+        governance_chain_valid: true,
+        single_process_control_owner_safe: true,
+      },
+      backup_summary: {
+        ops_configured: true,
+        verdict: 'COMPLETE',
+        configured_count: 5,
+        covered_count: 5,
+        uncovered_stores: [],
+        last_snapshot: 'snapshot-20261127T080000Z-mock000000000001',
+        last_completed_at: now - 1200,
+      },
+      workflow_summary: {
+        max_active: 4,
+        timeout_s: 300,
+        max_model_calls: 32,
+        active: 0,
+        admitting: 0,
+        available: 4,
+      },
+      fleet_and_aec: {
+        registered_devices: this.deviceList.length,
+        online_devices: this.deviceList.filter((d) => d.online).length,
+        motion_locked_devices: this.deviceList.filter((d) => d.dangerous_control_enabled === false)
+          .length,
+        aec_reported_online: 1,
+        aec_stale_online: 0,
+        aec_unknown_online: 0,
+        aec_filtered_software_online: 1,
+        aec_scope: 'SOFTWARE_SAMPLE',
+      },
+      hil_summary: {
+        records: 0,
+        durable: false,
+        all_hardware_verified: false,
+        not_passed_count: 4,
+      },
+    };
+  }
+
+  async deviceVoiceHealth(deviceId: string): Promise<DeviceVoiceHealth> {
+    const dev = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!dev) throw new ApiError(404, 'Unknown device');
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      device_id: deviceId,
+      online: dev.online,
+      voice: {
+        state: dev.voice_state ?? 'SAFE_IDLE',
+        pause_reason: dev.voice_pause_reason ?? 'NONE',
+        autostart: true,
+        muted: false,
+        mic_owned: dev.online,
+        utterances_started: 4,
+        utterances_completed: 3,
+        utterances_aborted: 1,
+        interruptions: 1,
+        last_error: null,
+        aec: dev.voice_aec ?? 'SOFTWARE_CALIBRATED',
+        aec_frontend: dev.online
+          ? {
+              freshness: 'REPORTED',
+              report_age_ms: 140,
+              max_report_age_ms: 5_000,
+              scope: 'SOFTWARE_SAMPLE',
+              transit_age_known: false,
+              observation: {
+                mode: 'FILTERED_SOFTWARE',
+                domain_revision: 3,
+                filtered_blocks: 128,
+                bypassed_blocks: 0,
+                rejected_calls: 0,
+                invalidations: 0,
+                aligned_samples: 640,
+                max_span_samples: 1_600,
+                counters_saturated: false,
+                source_age_ms: 18,
+                hardware_acoustic_verified: false,
+                full_duplex_enabled: false,
+              },
+            }
+          : {
+              freshness: 'UNKNOWN',
+              report_age_ms: null,
+              max_report_age_ms: null,
+              scope: 'SOFTWARE_SAMPLE',
+              transit_age_known: false,
+              observation: null,
+            },
+        vad_tuning: 'DEFAULT',
+        duplex_mode: 'HALF_DUPLEX_GATED',
+      },
+      conversation: {
+        conversation_id: `voice.${deviceId}`,
+        turns: [
+          {
+            turn_id: 'vturn-mock-02',
+            transcript: 'Check battery and posture',
+            reply_text: 'Telemetry nominal. Standing by in safe idle.',
+            status: 'completed',
+            audio_sent: true,
+            tts_segments_dispatched: 2,
+            tts_segments_played: 2,
+            tts_stream_complete: true,
+            tool_calls: 0,
+            started_at: now - 25,
+          },
+          {
+            turn_id: 'vturn-mock-01',
+            transcript: 'Read full system diagnostics',
+            reply_text: 'Starting summary; interrupted by new utterance before segment 2 played.',
+            status: 'interrupted',
+            audio_sent: true,
+            tts_segments_dispatched: 2,
+            tts_segments_played: 1,
+            tts_stream_complete: false,
+            tool_calls: null,
+            started_at: now - 90,
+          },
+        ],
+      },
     };
   }
 

@@ -3,6 +3,7 @@
 
 import type { DisplayObservation } from './displayObservation';
 import type { ApprovalStatus } from './ownedApprovals';
+import type { AecFrontendReport, DeviceVoiceTurn } from './aecObservation';
 
 export type AccessRole = 'console' | 'approver' | 'audit';
 
@@ -68,9 +69,17 @@ export interface ConversationList {
   conversations: SavedConversation[];
 }
 
+export type ChatHistoryContextStatus =
+  | 'READY'
+  | 'LEGACY_UNKNOWN'
+  | 'UNRESOLVED_TURN'
+  | 'CONTEXT_TOO_LARGE';
+
 export interface SavedTranscript {
   conversation_id: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history_format?: 1 | 2;
+  context_status?: ChatHistoryContextStatus;
 }
 
 export interface DeviceInfo {
@@ -738,4 +747,91 @@ export interface StoreCoverageSummary {
   covered_count: number;
   uncovered_stores: string[];
   stores: StoreCoverageItem[];
+}
+
+export interface DeviceVoiceHealth {
+  device_id: string;
+  online: boolean;
+  voice: {
+    state?: string | null;
+    pause_reason?: string | null;
+    autostart?: boolean | null;
+    muted?: boolean | null;
+    mic_owned?: boolean | null;
+    utterances_started?: number | null;
+    utterances_completed?: number | null;
+    utterances_aborted?: number | null;
+    interruptions?: number | null;
+    last_error?: string | null;
+    aec?: string | null;
+    aec_frontend: AecFrontendReport;
+    vad_tuning?: string | null;
+    duplex_mode?: string | null;
+  };
+  conversation?: {
+    conversation_id?: string | null;
+    turns?: DeviceVoiceTurn[];
+  } | null;
+}
+
+export interface OperationsReadinessReport {
+  schema_version: 1;
+  generated_at: number;
+  overall_readiness: 'READY' | 'ATTENTION_REQUIRED' | 'DEGRADED';
+  attention_codes: string[];
+  boundaries: {
+    secrets_included: false;
+    paths_included: false;
+    hardware_safety_confirmed: false;
+    acoustic_full_duplex_verified: false;
+  };
+  ai_and_voice: {
+    ai_configured: boolean;
+    ai_model_configured: boolean;
+    asr_provider: string;
+    tts_provider: string;
+  };
+  security_summary: {
+    overall_posture: 'HARDENED' | 'BASELINE' | 'DEGRADED';
+    operator_auth_mode: 'managed_identities' | 'role_tokens';
+    all_roles_configured: boolean;
+    credential_mode: 'per_device' | 'shared_token' | 'unavailable';
+    mtls_required: boolean;
+    pki_ready: boolean;
+    governance_chain_valid: boolean;
+    single_process_control_owner_safe: boolean;
+  };
+  backup_summary: {
+    ops_configured: boolean;
+    verdict: 'COMPLETE' | 'PARTIAL' | 'OPS_UNCONFIGURED' | 'OPS_UNREADABLE';
+    configured_count: number;
+    covered_count: number;
+    uncovered_stores: string[];
+    last_snapshot: string | null;
+    last_completed_at: number | null;
+  };
+  workflow_summary: {
+    max_active: number;
+    timeout_s: number;
+    max_model_calls: number;
+    active: number;
+    admitting: number;
+    available: number;
+  };
+  fleet_and_aec: {
+    registered_devices: number;
+    online_devices: number;
+    motion_locked_devices: number;
+    aec_reported_online: number;
+    aec_stale_online: number;
+    aec_unknown_online: number;
+    aec_filtered_software_online: number;
+    aec_scope: 'SOFTWARE_SAMPLE';
+  };
+  hil_summary: {
+    records: number;
+    durable: boolean;
+    all_hardware_verified: boolean;
+    not_passed_count: number;
+  };
 }

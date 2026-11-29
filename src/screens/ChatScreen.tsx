@@ -15,6 +15,7 @@ import { operatorErrorMessage } from '@coco/api-client';
 import {
   generateChatRequestId,
   type AiProfileSummary,
+  type ChatHistoryContextStatus,
   type CompanionMemoryItem,
   type MemoryCategory,
   type SavedConversation,
@@ -49,6 +50,10 @@ export function ChatScreen() {
   const [historyEnabled, setHistoryEnabled] = useState<boolean | null>(null);
   const [conversations, setConversations] = useState<SavedConversation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [transcriptMeta, setTranscriptMeta] = useState<{
+    format?: 1 | 2;
+    contextStatus?: ChatHistoryContextStatus;
+  } | null>(null);
 
   const [profiles, setProfiles] = useState<AiProfileSummary[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -95,6 +100,7 @@ export function ChatScreen() {
     setNotice(null);
     setConversations([]);
     setHistoryEnabled(null);
+    setTranscriptMeta(null);
     setMemories([]);
     setMemoryEnabled(null);
     if (client && (mode === 'mock' || authStore.hasToken('console'))) {
@@ -260,6 +266,10 @@ export function ChatScreen() {
     try {
       const transcript = await client.chatConversation(id);
       setConversationId(transcript.conversation_id);
+      setTranscriptMeta({
+        format: transcript.history_format,
+        contextStatus: transcript.context_status,
+      });
       setMessages(
         transcript.messages.map((m, idx) => ({
           id: `${id}-${idx}`,
@@ -391,6 +401,7 @@ export function ChatScreen() {
           style={styles.toolbarBtn}
           onPress={() => {
             setConversationId(undefined);
+            setTranscriptMeta(null);
             setMessages([]);
             setNotice(null);
             setError(null);
@@ -626,6 +637,18 @@ export function ChatScreen() {
               ))}
             </ScrollView>
           )}
+        </View>
+      ) : null}
+
+      {transcriptMeta?.contextStatus && transcriptMeta.contextStatus !== 'READY' ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>
+            {transcriptMeta.contextStatus === 'UNRESOLVED_TURN'
+              ? 'History status: UNRESOLVED_TURN — a prior turn in this conversation was interrupted or unconfirmed. Check device/tool state first, then start a New Chat rather than replaying actions.'
+              : transcriptMeta.contextStatus === 'CONTEXT_TOO_LARGE'
+                ? 'History status: CONTEXT_TOO_LARGE — saved turns remain viewable in full, but exceed the continuation budget. Tap New Chat to continue.'
+                : 'History status: LEGACY_UNKNOWN (v1) — turn completeness cannot be verified. Tap New Chat and restate required context.'}
+          </Text>
         </View>
       ) : null}
 

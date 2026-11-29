@@ -1,12 +1,14 @@
 import {
   controlContextHeaders,
   isValidDeviceId,
+  readAecFrontendReport,
   readApprovalDecision,
   readApprovals,
   readChatCancellation,
   readDisplayObservation,
   readOwnedApprovals,
   readWithdrawnApproval,
+  readWorkflowFinalResult,
   validApprovalId,
   validChatRequestId,
   type AccessRole,
@@ -15,6 +17,7 @@ import {
   type AuditStreamRecord,
   type CanceledDevicePairingTicket,
   type ChatCancellation,
+  type ChatHistoryContextStatus,
   type ChatResponse,
   type CompanionMemoryItem,
   type CompanionMemoryList,
@@ -28,6 +31,7 @@ import {
   type DeviceOtaReadinessSummary,
   type DevicePairingTicketList,
   type DevicePkiCertificateList,
+  type DeviceVoiceHealth,
   type HealthInfo,
   type InteractionExecutionResult,
   type InteractionPresetId,
@@ -35,6 +39,7 @@ import {
   type LanguageSettings,
   type MotionAction,
   type MotionCommandResponse,
+  type OperationsReadinessReport,
   type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
@@ -54,6 +59,7 @@ import {
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
   type WorkflowContinueRequest,
+  type WorkflowFinalResult,
   type WorkflowLaunchRequest,
   type WorkflowQueryPage,
   type WorkflowQueryRequest,
@@ -115,18 +121,49 @@ function readTranscript(value: unknown, id: string): SavedTranscript {
     value.conversation_id !== id ||
     !Array.isArray(value.messages) ||
     value.messages.length > 64 ||
-    value.messages.length % 2 !== 0 ||
-    value.messages.some(
-      (row: unknown, index: number) =>
-        !isRecord(row) ||
-        row.role !== (index % 2 ? 'assistant' : 'user') ||
-        typeof row.content !== 'string' ||
-        Array.from(row.content).length > 2000,
-    )
+    value.messages.length % 2 !== 0
   ) {
     throw new ApiError(502, 'Invalid conversation transcript response');
   }
-  return value as unknown as SavedTranscript;
+  const hasFormat = Object.prototype.hasOwnProperty.call(value, 'history_format');
+  const hasContextStatus = Object.prototype.hasOwnProperty.call(value, 'context_status');
+  const format = value.history_format;
+  const contextStatus = value.context_status;
+  if (
+    hasFormat !== hasContextStatus ||
+    (hasFormat &&
+      ((format !== 1 && format !== 2) ||
+        !['READY', 'LEGACY_UNKNOWN', 'UNRESOLVED_TURN', 'CONTEXT_TOO_LARGE'].includes(
+          String(contextStatus),
+        )))
+  ) {
+    throw new ApiError(502, 'Invalid conversation transcript response');
+  }
+
+  const messages = value.messages.map((row: unknown, index: number) => {
+    const role: 'user' | 'assistant' = index % 2 ? 'assistant' : 'user';
+    const limit = format === 2 ? (role === 'user' ? 8_000 : 131_072) : 2_000;
+    if (
+      !isRecord(row) ||
+      row.role !== role ||
+      typeof row.content !== 'string' ||
+      Array.from(row.content).length > limit
+    ) {
+      throw new ApiError(502, 'Invalid conversation transcript response');
+    }
+    return { role, content: row.content };
+  });
+
+  return {
+    conversation_id: id,
+    messages,
+    ...(hasFormat
+      ? {
+          history_format: format as 1 | 2,
+          context_status: contextStatus as ChatHistoryContextStatus,
+        }
+      : {}),
+  };
 }
 
 async function parseJsonOrThrow<T>(resp: Response): Promise<T> {
@@ -614,6 +651,15 @@ export class HttpCoCoClient implements CoCoClient {
     });
   }
 
+  workflowResult(taskId: string, signal?: AbortSignal): Promise<WorkflowFinalResult> {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(taskId)) {
+      return Promise.reject(new Error('Invalid workflow task identity'));
+    }
+    return this.authFetch<unknown>('console', `/api/workflows/${pathPart(taskId)}/result`, {
+      signal,
+    }).then((raw) => readWorkflowFinalResult(raw, taskId));
+  }
+
   launchWorkflow(req: WorkflowLaunchRequest, signal?: AbortSignal): Promise<WorkflowSnapshot> {
     if (!validChatRequestId(req.request_id)) {
       return Promise.reject(new Error('Invalid workflow request identity'));
@@ -952,6 +998,94 @@ export class HttpCoCoClient implements CoCoClient {
       '/api/operations/backup-coverage',
       { signal },
     );
+  }
+
+  operationsReadinessReport(signal?: AbortSignal): Promise<OperationsReadinessReport> {
+    return this.authFetch<OperationsReadinessReport>(
+      'console',
+      '/api/operations/readiness-report',
+      { signal },
+    ).then((doc) => {
+      if (
+        !isRecord(doc) ||
+        doc.schema_version !== 1 ||
+        !isRecord(doc.boundaries) ||
+        doc.boundaries.secrets_included !== false ||
+        doc.boundaries.paths_included !== false ||
+        doc.boundaries.hardware_safety_confirmed !== false ||
+        doc.boundaries.acoustic_full_duplex_verified !== false
+      ) {
+        throw new ApiError(502, 'Invalid readiness report response');
+      }
+      return doc as unknown as OperationsReadinessReport;
+    });
+  }
+
+  deviceVoiceHealth(deviceId: string, signal?: AbortSignal): Promise<DeviceVoiceHealth> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    return this.authFetch<unknown>('console', `/api/devices/${pathPart(deviceId)}/voice`, {
+      signal,
+    }).then((raw) => {
+      if (
+        !isRecord(raw) ||
+        raw.device_id !== deviceId ||
+        typeof raw.online !== 'boolean' ||
+        !isRecord(raw.voice)
+      ) {
+        throw new ApiError(502, 'Invalid device voice health response');
+      }
+      const parsedAec = readAecFrontendReport(raw.voice.aec_frontend) ?? {
+        freshness: 'UNKNOWN' as const,
+        report_age_ms: null,
+        max_report_age_ms: null,
+        observation: null,
+        scope: 'SOFTWARE_SAMPLE' as const,
+        transit_age_known: false as const,
+      };
+      const convRaw = isRecord(raw.conversation) ? raw.conversation : null;
+      const turns = Array.isArray(convRaw?.turns)
+        ? convRaw.turns
+            .filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.turn_id === 'string')
+            .map((t) => ({
+              turn_id: String(t.turn_id),
+              transcript: typeof t.transcript === 'string' ? t.transcript : '',
+              reply_text: typeof t.reply_text === 'string' ? t.reply_text : '',
+              status: typeof t.status === 'string' ? t.status : 'unknown',
+              audio_dispatched_ms:
+                typeof t.audio_dispatched_ms === 'number' ? t.audio_dispatched_ms : null,
+              audio_id: typeof t.audio_id === 'string' ? t.audio_id : null,
+              audio_sent: Boolean(t.audio_sent),
+              ...(typeof t.tts_segments_dispatched === 'number'
+                ? { tts_segments_dispatched: t.tts_segments_dispatched }
+                : {}),
+              ...(typeof t.tts_segments_played === 'number'
+                ? { tts_segments_played: t.tts_segments_played }
+                : {}),
+              ...(typeof t.tts_stream_complete === 'boolean'
+                ? { tts_stream_complete: t.tts_stream_complete }
+                : {}),
+              tool_calls: typeof t.tool_calls === 'number' ? t.tool_calls : null,
+              started_at: typeof t.started_at === 'number' ? t.started_at : 0,
+            }))
+        : undefined;
+      return {
+        device_id: deviceId,
+        online: raw.online,
+        voice: {
+          ...(raw.voice as DeviceVoiceHealth['voice']),
+          aec_frontend: parsedAec,
+        },
+        conversation: convRaw
+          ? {
+              conversation_id:
+                typeof convRaw.conversation_id === 'string' ? convRaw.conversation_id : null,
+              turns,
+            }
+          : null,
+      };
+    });
   }
 
   securityGovernanceLog(

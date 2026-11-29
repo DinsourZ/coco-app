@@ -43,7 +43,8 @@ const WS_OPEN = 1;
  * Security invariants:
  * - Never appends tokens to URL query parameters or cookies.
  * - Requires an in-memory `console` bearer token (fails closed with `no_token`).
- * - Sends periodic `ping` frames inside the backend idle timeout.
+ * - Immediately retires the socket, timers, and callbacks if the `console`
+ *   credential revision changes (including A -> B -> A rotation).
  */
 export function openAppSocket(options: OpenAppSocketOptions): AppSocketHandle | null {
   const token = options.auth.getToken('console');
@@ -64,11 +65,14 @@ export function openAppSocket(options: OpenAppSocketOptions): AppSocketHandle | 
   const reconnectBaseMs = options.reconnectBaseMs ?? APP_WS_RECONNECT_BASE_MS;
   const reconnectMaxMs = options.reconnectMaxMs ?? APP_WS_RECONNECT_MAX_MS;
 
-  let closedByUser = false;
+  const revision = options.auth.getRevision('console');
+  let closed = false;
   let ws: WebSocketLike | null = null;
   let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
+
+  const isCurrent = () => !closed && options.auth.getRevision('console') === revision;
 
   const clearTimers = () => {
     if (keepaliveTimer !== undefined) {
@@ -81,36 +85,71 @@ export function openAppSocket(options: OpenAppSocketOptions): AppSocketHandle | 
     }
   };
 
-  const connect = () => {
-    if (closedByUser) return;
-    clearTimers();
-
-    const currentToken = options.auth.getToken('console');
-    if (!currentToken) {
-      options.onStatus?.('no_token');
-      return;
+  const setStatus = (status: AppSocketStatus) => {
+    if (!isCurrent()) return;
+    try {
+      options.onStatus?.(status);
+    } catch (error) {
+      retire();
+      throw error;
     }
+  };
 
-    options.onStatus?.(attempt === 0 ? 'connecting' : 'reconnecting');
+  let unsubscribe: () => void = () => {};
 
-    const socket = factory(appWsUrl);
+  const retire = () => {
+    if (closed) return;
+    closed = true;
+    unsubscribe();
+    clearTimers();
+    const socket = ws;
+    ws = null;
+    try {
+      socket?.close();
+    } catch {
+      // Already-closing transports are retired cleanly too.
+    }
+  };
+
+  unsubscribe = options.auth.subscribe(() => {
+    if (options.auth.getRevision('console') !== revision) {
+      retire();
+    }
+  });
+
+  const connect = () => {
+    if (!isCurrent()) return;
+    clearTimers();
+    setStatus(attempt === 0 ? 'connecting' : 'reconnecting');
+    if (!isCurrent()) return;
+
+    let socket: WebSocketLike;
+    try {
+      socket = factory(appWsUrl);
+    } catch (error) {
+      retire();
+      throw error;
+    }
     ws = socket;
+    let ended = false;
+    const ownsSocket = () => isCurrent() && ws === socket && !ended;
 
     socket.addEventListener('open', () => {
-      if (closedByUser || ws !== socket) return;
-      // Authenticate exclusively via first application frame.
-      socket.send(JSON.stringify({ type: 'app.auth', token: currentToken }));
+      if (!ownsSocket()) return;
+      // Authenticate exclusively via first application frame using the bound token.
+      socket.send(JSON.stringify({ type: 'app.auth', token }));
       attempt = 0;
-      options.onStatus?.('connected');
+      setStatus('connected');
+      if (!ownsSocket()) return;
       keepaliveTimer = setInterval(() => {
-        if (socket.readyState === WS_OPEN) {
+        if (ownsSocket() && socket.readyState === WS_OPEN) {
           socket.send(JSON.stringify({ type: 'ping' }));
         }
       }, keepaliveMs);
     });
 
     socket.addEventListener('message', (ev) => {
-      if (typeof ev.data !== 'string') return;
+      if (!ownsSocket() || typeof ev.data !== 'string') return;
       try {
         const parsed = JSON.parse(ev.data) as unknown;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -125,55 +164,54 @@ export function openAppSocket(options: OpenAppSocketOptions): AppSocketHandle | 
     });
 
     socket.addEventListener('error', () => {
-      if (ws === socket) {
-        options.onStatus?.('error');
+      if (ownsSocket()) {
+        setStatus('error');
       }
     });
 
     socket.addEventListener('close', (ev) => {
+      if (!ownsSocket()) return;
+      ended = true;
       if (keepaliveTimer !== undefined) {
         clearInterval(keepaliveTimer);
         keepaliveTimer = undefined;
       }
-      if (ws === socket) {
-        ws = null;
-      }
-      if (closedByUser) {
-        options.onStatus?.('disconnected');
-        return;
-      }
-      // Policy violation (1008) indicates auth rejection: stop reconnecting aggressively.
       if (ev?.code === 1008) {
-        options.onStatus?.('error');
+        ws = null;
+        setStatus('error');
         return;
       }
-      options.onStatus?.('reconnecting');
+      setStatus('reconnecting');
+      if (!isCurrent() || ws !== socket) return;
       const delay = Math.min(reconnectMaxMs, reconnectBaseMs * 2 ** Math.min(attempt, 4));
       attempt += 1;
-      reconnectTimer = setTimeout(connect, delay);
+      reconnectTimer = setTimeout(() => {
+        if (isCurrent() && ws === socket) {
+          connect();
+        }
+      }, delay);
     });
   };
 
-  connect();
+  try {
+    connect();
+  } catch (error) {
+    retire();
+    throw error;
+  }
 
   return {
     sendJson: (frame: Record<string, unknown>) => {
-      if (!ws || ws.readyState !== WS_OPEN) return false;
+      if (!isCurrent() || !ws || ws.readyState !== WS_OPEN) return false;
       ws.send(JSON.stringify(frame));
       return true;
     },
     close: () => {
-      closedByUser = true;
-      clearTimers();
-      if (ws) {
-        try {
-          ws.close();
-        } catch {
-          // Ignore close errors.
-        }
-        ws = null;
+      if (closed) return;
+      retire();
+      if (options.auth.getRevision('console') === revision) {
+        options.onStatus?.('disconnected');
       }
-      options.onStatus?.('disconnected');
     },
   };
 }
