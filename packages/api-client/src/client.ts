@@ -14,6 +14,8 @@ import {
   readSentinelNotices,
   readReplyWav,
   readAiTurnUsage,
+  readTaskTrace,
+  validTaskTraceId,
   validWorkflowTaskId,
   readWithdrawnApproval,
   validApprovalId,
@@ -55,6 +57,7 @@ import {
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type StoreCoverageSummary,
+  type TaskTrace,
   type TimelineSource,
   type UnifiedTimelineResponse,
   type VoiceDraftSessionInfo,
@@ -689,6 +692,20 @@ export class HttpCoCoClient implements CoCoClient {
       `/api/workflows/${pathPart(taskId)}/cancel`,
       { method: 'POST', signal }, value => readWorkflowCancellation(value, taskId),
     );
+  }
+
+  taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace> {
+    if (!validTaskTraceId(taskId)) return Promise.reject(new Error('Invalid task identity'));
+    const revision = this.auth.getRevision('audit');
+    return this.authFetch('audit', `/api/tools/task-trace/${pathPart(taskId)}`, { signal }, async response => {
+      if (!response.ok) {
+        void response.body?.cancel?.().catch(() => {});
+        throw new ApiError(response.status, 'Task tool records unavailable');
+      }
+      const value = await readExactJson(response, 128 * 1024);
+      if (signal?.aborted || revision !== this.auth.getRevision('audit')) throw new Error('Task trace scope changed');
+      return readTaskTrace(value, taskId);
+    });
   }
 
   transcribePcm16Draft(

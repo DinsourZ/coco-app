@@ -37,6 +37,7 @@ import {
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type StoreCoverageSummary,
+  type TaskTrace,
   type TimelineSource,
   type UnifiedTimelineItem,
   type UnifiedTimelineResponse,
@@ -823,6 +824,13 @@ export class MockCoCoClient implements CoCoClient {
     const found = this.workflows.get(taskId);
     if (!found) throw new ApiError(404, 'Workflow not found', 'WORKFLOW_NOT_FOUND');
     return JSON.parse(JSON.stringify(found)) as WorkflowSnapshot;
+  }
+
+  async taskTrace(taskId: string): Promise<TaskTrace> {
+    if (!this.workflows.has(taskId)) throw new ApiError(404, 'Mock task not retained');
+    // This mock never executed a real workflow tool: do not invent evidence.
+    return { schema_version: 1, task_id: taskId, scope: 'RETAINED_AUDIT', storage: 'PROCESS_LOCAL',
+      generated_at: Date.now() / 1000, coverage: 'INCOMPLETE', coverage_reasons: ['NO_RETAINED_LINKED_EVIDENCE'], truncated: false, steps: [] };
   }
 
   private workflowIntent(req: WorkflowLaunchRequest, parent: string | null): string {

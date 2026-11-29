@@ -34,6 +34,7 @@ import type {
   SentinelNoticeFeed,
   ServerNoticeReceipts,
   StoreCoverageSummary,
+  TaskTrace,
   TimelineSource,
   UnifiedTimelineResponse,
   VoiceDraftSessionInfo,
@@ -153,6 +154,7 @@ export interface CoCoClient {
     signal?: AbortSignal,
   ): Promise<WorkflowLaunchReceipt>;
   cancelWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
+  taskTrace(taskId: string, signal?: AbortSignal): Promise<TaskTrace>;
 
   // Private bounded voice draft ASR & validated WAV speech synthesis
   transcribePcm16Draft(

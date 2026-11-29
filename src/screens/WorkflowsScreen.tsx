@@ -18,6 +18,7 @@ import {
   type WorkflowTaskSummary,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
+import { TaskToolTrace } from '../components/TaskToolTrace';
 import { useCoCo } from '../context/CoCoContext';
 import { colors, MIN_TOUCH_TARGET, radii, spacing } from '../theme/tokens';
 
@@ -515,6 +516,7 @@ function WorkflowSession() {
           </View> : null}
           {activeWorkflow.task.error_category === 'WORKFLOW_STEP_REVIEW_REQUIRED' ? <Text style={styles.warnText}>Step response saved. Review it before continuing the remaining steps.</Text> : null}
           {activeWorkflow.review_each_step ? <Text style={styles.metaText}>Step review is enabled and inherited by continuations.</Text> : null}
+          <TaskToolTrace taskId={activeWorkflow.task.task_id} />
 
           {hasDoingStep ? (
             <Pressable

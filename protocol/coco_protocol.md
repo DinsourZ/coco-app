@@ -100,3 +100,18 @@ not an invoice or a guarantee that failed/internal retries were accounted for.
 Saved transcript text does not acquire invented historical Token counts.
 Credential changes/local cancellation invalidate late replies and accounting;
 an earlier request cannot clear a newer Chat request's local ownership.
+
+## Retained workflow tool records
+
+The workflow detail's tool-record drawer reuses Audit-authorized
+`GET /api/tools/task-trace/{task_id}`. Console ownership grants no implicit Audit
+access. The App adapts the existing CoCo OS `taskTrace` decoder instead of adding
+a trace store or executable workflow representation. Up to 64 steps and a
+128 KiB response are admitted; role changes and a ten-second local deadline
+invalidate late reads. The drawer reads only while open and foregrounded, with
+explicit refresh for later approval observations.
+
+Request state, tool outcome, retained approval decisions and physical device
+effects remain distinct. Retention gaps, unavailable storage and missing final
+outcomes are explicit. The drawer has no approve/retry/execute operation;
+authorized decisions remain in the existing Approvals tab.

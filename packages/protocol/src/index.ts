@@ -10,3 +10,4 @@ export * from './workflows';
 export * from './sentinelNotices';
 export * from './replyAudio';
 export * from './aiUsage';
+export * from './taskTrace';
