@@ -13,13 +13,19 @@ import {
 } from 'react-native';
 import { operatorErrorMessage } from '@coco/api-client';
 import {
+  CHAT_PURPOSES,
+  ChatStreamError,
   generateChatRequestId,
+  routingReasonLabel,
   validWorkflowTaskId,
   type AiTurnUsage,
   type AiProfileSummary,
   type ChatHistoryContextStatus,
+  type ChatPurpose,
   type CompanionMemoryItem,
   type MemoryCategory,
+  type ModelPurposeKey,
+  type ModelRuntimeLimits,
   type SavedConversation,
   type ToolCallRecord,
 } from '@coco/protocol';
@@ -43,6 +49,7 @@ interface ChatMessageItem {
   modelCalls?: { used: number; limit: number } | null;
   aiUsage?: AiTurnUsage | null;
   profileId?: string | null;
+  routingReason?: string | null;
 }
 
 export function ChatScreen() {
@@ -67,8 +74,13 @@ export function ChatScreen() {
   } | null>(null);
 
   const [profiles, setProfiles] = useState<AiProfileSummary[]>([]);
+  const [purposeProfiles, setPurposeProfiles] = useState<Partial<Record<ModelPurposeKey, string>>>({});
+  const [runtimeLimits, setRuntimeLimits] = useState<ModelRuntimeLimits | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [selectedPurpose, setSelectedPurpose] = useState<ChatPurpose | null>(null);
   const [maxModelCalls, setMaxModelCalls] = useState<number>(5);
+  const [streamingText, setStreamingText] = useState('');
+  const [streamPhase, setStreamPhase] = useState<string | null>(null);
 
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState<boolean | null>(null);
@@ -120,13 +132,25 @@ export function ChatScreen() {
     setTranscriptMeta(null);
     setMemories([]);
     setMemoryEnabled(null);
+    setStreamingText('');
+    setStreamPhase(null);
     if (client && (mode === 'mock' || authStore.hasToken('console'))) {
       void client
         .aiProfiles()
-        .then((cat) => setProfiles(cat.profiles))
-        .catch(() => setProfiles([]));
+        .then((cat) => {
+          setProfiles(cat.profiles);
+          setPurposeProfiles(cat.purpose_profiles ?? {});
+          setRuntimeLimits(cat.runtime_limits ?? null);
+        })
+        .catch(() => {
+          setProfiles([]);
+          setPurposeProfiles({});
+          setRuntimeLimits(null);
+        });
     } else {
       setProfiles([]);
+      setPurposeProfiles({});
+      setRuntimeLimits(null);
     }
   }, [mode, authRevision, client, authStore]);
 
@@ -335,13 +359,36 @@ export function ChatScreen() {
       { id: `u-${requestId}`, role: 'user', content: trimmed },
     ]);
 
+    let partialStreamText = '';
+    setStreamingText('');
+    setStreamPhase('CONNECTING');
+
     try {
-      const resp = await client.chat(trimmed, selectedDeviceId ?? undefined, conversationId, {
-        requestId,
-        modelProfileId: selectedProfileId,
-        maxModelCalls,
-        signal: controller.signal,
-      });
+      const resp = await client.streamChat(
+        trimmed,
+        selectedDeviceId ?? undefined,
+        conversationId,
+        (ev) => {
+          if (!current()) return;
+          if (ev.type === 'interaction.phase_changed' && typeof ev.payload.phase === 'string') {
+            setStreamPhase(ev.payload.phase);
+          } else if (ev.type === 'response.started') {
+            setStreamPhase('STREAMING');
+          } else if (ev.type === 'response.delta' && typeof ev.payload.text === 'string') {
+            partialStreamText += ev.payload.text;
+            setStreamingText(partialStreamText);
+          } else if (ev.type === 'approval.required') {
+            setStreamPhase('WAITING_APPROVAL');
+          }
+        },
+        {
+          requestId,
+          modelProfileId: selectedProfileId,
+          modelPurpose: selectedProfileId === null ? selectedPurpose : null,
+          maxModelCalls,
+          signal: controller.signal,
+        },
+      );
       if (!current() || controller.signal.aborted) return;
       setConversationId(resp.conversation_id);
       setMessages((prev) => [
@@ -357,10 +404,25 @@ export function ChatScreen() {
           aiUsage: resp.ai_usage ?? null,
           profileId: typeof resp.ai_profile_id === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.exec(resp.ai_profile_id)?.[0] === resp.ai_profile_id
             ? resp.ai_profile_id : null,
+          routingReason: routingReasonLabel(resp.ai_routing_reason),
         },
       ]);
     } catch (err) {
       if (!current()) return;
+      if (err instanceof ChatStreamError && validWorkflowTaskId(err.taskId)) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${requestId}`,
+            role: 'assistant',
+            content: partialStreamText
+              ? `${partialStreamText}\n\n[Stream interrupted — inspect retained task & approvals below before retrying.]`
+              : '[Stream interrupted before text completed — inspect retained task & approvals below before retrying.]',
+            taskId: err.taskId!,
+            backend: 'interrupted_stream',
+          },
+        ]);
+      }
       if (controller.signal.aborted) {
         setNotice(
           'Request connection aborted locally. Already-executed side effects or pending approvals are NOT automatically rolled back.',
@@ -374,6 +436,8 @@ export function ChatScreen() {
         setActiveRequestId(null);
         setSending(false);
         setCancelling(false);
+        setStreamingText('');
+        setStreamPhase(null);
       }
     }
   };
@@ -568,20 +632,50 @@ export function ChatScreen() {
       {profiles.length > 0 ? (
         <View style={styles.profileBar}>
           <Pressable
-            style={[styles.profileChip, selectedProfileId === null && styles.profileChipActive]}
-            onPress={() => setSelectedProfileId(null)}
+            style={[
+              styles.profileChip,
+              selectedProfileId === null && selectedPurpose === null && styles.profileChipActive,
+            ]}
+            onPress={() => {
+              setSelectedProfileId(null);
+              setSelectedPurpose(null);
+            }}
           >
             <Text style={styles.profileChipText}>Default Model</Text>
           </Pressable>
-            {profiles.map((prof) => (
+          {profiles.map((prof) => (
             <Pressable
               key={prof.id}
               style={[styles.profileChip, selectedProfileId === prof.id && styles.profileChipActive]}
-              onPress={() => setSelectedProfileId(prof.id)}
+              onPress={() => {
+                setSelectedProfileId(prof.id);
+                setSelectedPurpose(null);
+              }}
             >
               <Text style={styles.profileChipText}>{prof.label}</Text>
             </Pressable>
           ))}
+          {CHAT_PURPOSES.filter((p) => p !== 'DEFAULT_CHAT').map((purpose) => {
+            const mapped = purposeProfiles[purpose];
+            return (
+              <Pressable
+                key={purpose}
+                style={[
+                  styles.profileChip,
+                  selectedProfileId === null && selectedPurpose === purpose && styles.profileChipActive,
+                ]}
+                onPress={() => {
+                  setSelectedProfileId(null);
+                  setSelectedPurpose((prev) => (prev === purpose ? null : purpose));
+                }}
+              >
+                <Text style={styles.profileChipText}>
+                  {purpose.replace('_', ' ')}
+                  {mapped ? ` (${mapped})` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
           {([1, 3, 5] as const).map((cap) => (
             <Pressable
               key={`cap-${cap}`}
@@ -591,6 +685,24 @@ export function ChatScreen() {
               <Text style={styles.profileChipText}>Max {cap} calls</Text>
             </Pressable>
           ))}
+          {(() => {
+            const effectiveId =
+              selectedProfileId ??
+              (selectedPurpose ? purposeProfiles[selectedPurpose] : purposeProfiles.DEFAULT_CHAT) ??
+              profiles.find((p) => p.active)?.id ??
+              profiles[0]?.id;
+            const prof = profiles.find((p) => p.id === effectiveId);
+            const budget = prof?.context_budget;
+            if (!budget && !runtimeLimits) return null;
+            return (
+              <Text style={styles.mutedText}>
+                {budget
+                  ? `Context budget: ~${budget.estimated_input_token_limit} est. tokens (${budget.input_byte_limit} B, ${budget.window_source}, UTF8/2 estimate)`
+                  : ''}
+                {runtimeLimits ? ` · deadline ${runtimeLimits.run_deadline_s}s · ${runtimeLimits.retry_policy}` : ''}
+              </Text>
+            );
+          })()}
         </View>
       ) : null}
 
@@ -720,6 +832,15 @@ export function ChatScreen() {
         </View>
       ) : null}
 
+      {sending && (streamPhase || streamingText) ? (
+        <View style={styles.noticeBanner}>
+          <Text style={styles.noticeText}>
+            Live stream ({streamPhase ?? 'RUNNING'})
+            {streamingText ? `: ${streamingText}` : '…'}
+          </Text>
+        </View>
+      ) : null}
+
       <FlatList
         data={messages}
         keyExtractor={(item) => item.id}
@@ -750,6 +871,8 @@ export function ChatScreen() {
               {item.role === 'user'
                 ? 'You'
                 : `CoCo (${item.backend ?? 'assistant'}${item.profileId ? ` · ${item.profileId}` : ''}${
+                    item.routingReason ? ` · ${item.routingReason}` : ''
+                  }${
                     item.modelCalls ? ` · calls ${item.modelCalls.used}/${item.modelCalls.limit}` : ''
                   })`}
             </Text>

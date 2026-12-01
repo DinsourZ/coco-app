@@ -20,6 +20,8 @@ import type {
   MobilePushDigest,
   MobilePushStatus,
   OperatorIdentityInfo,
+  PersonalityPreferences,
+  PersonalitySnapshot,
   VoiceRuntimeStatus,
 } from '@coco/protocol';
 import { StatusBadge } from '../components/StatusBadge';
@@ -67,6 +69,18 @@ export function SettingsScreen() {
     'workflow_terminal',
   ]);
   const [pushBusy, setPushBusy] = useState(false);
+  const [personaOpen, setPersonaOpen] = useState(false);
+  const [personaBusy, setPersonaBusy] = useState(false);
+  const [personaSnap, setPersonaSnap] = useState<PersonalitySnapshot | null>(null);
+  const [personaDraft, setPersonaDraft] = useState<PersonalityPreferences>({
+    name: 'CoCo',
+    description: '友好、自然，依据真实状态回答。',
+    style: 'friendly',
+    language: 'auto',
+    voice_profile: null,
+    expression: 'restrained',
+    verbosity: 'brief',
+  });
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -104,8 +118,51 @@ export function SettingsScreen() {
     setPushStatus(null);
     setPushDigest(null);
     setPushTokenDraft('');
+    setPersonaOpen(false);
+    setPersonaSnap(null);
     void loadRuntimeMetadata();
   }, [loadRuntimeMetadata, authRevision]);
+
+  const loadPersona = useCallback(async () => {
+    if (!client) return;
+    if (mode === 'live' && !authStore.hasToken('console')) {
+      setStatusError('Console in-memory token is required to read persona preferences.');
+      return;
+    }
+    setPersonaBusy(true);
+    try {
+      const snap = await client.personality();
+      setPersonaSnap(snap);
+      setPersonaDraft(snap.preferences);
+      setStatusError(null);
+    } catch (err) {
+      setStatusError(operatorErrorMessage(err, 'Could not load persona preferences.'));
+    } finally {
+      setPersonaBusy(false);
+    }
+  }, [client, mode, authStore]);
+
+  const handleSavePersona = async () => {
+    if (!client || personaBusy) return;
+    setPersonaBusy(true);
+    setStatusError(null);
+    try {
+      const saved = await client.savePersonality({
+        ...personaDraft,
+        name: personaDraft.name.trim(),
+        description: personaDraft.description.trim(),
+      });
+      setPersonaSnap(saved);
+      setPersonaDraft(saved.preferences);
+      setStatusNotice(
+        `Saved scoped persona "${saved.preferences.name}" (${saved.preferences.style}, ${saved.preferences.verbosity}). Data-only preference; never grants control authority.`,
+      );
+    } catch (err) {
+      setStatusError(operatorErrorMessage(err, 'Could not save persona preferences.'));
+    } finally {
+      setPersonaBusy(false);
+    }
+  };
 
   // Refresh redacted catch-up digest automatically when app resumes foreground with active Console access
   useEffect(() => {
@@ -418,6 +475,142 @@ export function SettingsScreen() {
             Backend TTS: {voiceRuntime.tts_provider_type} · ASR: {voiceRuntime.asr_provider_type} ·
             synth_enabled={String(Boolean(voiceRuntime.synth_enabled))}
           </Text>
+        ) : null}
+      </View>
+
+      {/* Scoped Persona Preferences (Opt-In Editor) */}
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>Persona Preferences (Scoped Memory)</Text>
+          <Pressable
+            style={styles.btn}
+            onPress={() => {
+              const next = !personaOpen;
+              setPersonaOpen(next);
+              if (next) void loadPersona();
+            }}
+          >
+            <Text style={styles.btnText}>{personaOpen ? 'Close' : 'Configure'}</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.mutedText}>
+          Owner-scoped profile preferences injected strictly as escaped DATA context. Never mutates
+          voice runtime settings or authorizes device motion (grants_control_authority=false).
+        </Text>
+        {personaOpen ? (
+          <>
+            {personaBusy ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+            {personaSnap ? (
+              <View style={styles.row}>
+                <StatusBadge
+                  label={`STATE: ${personaSnap.state}`}
+                  tone={personaSnap.state === 'SAVED' ? 'success' : 'neutral'}
+                />
+                {personaSnap.memory_id ? (
+                  <StatusBadge label={`MEM: ${personaSnap.memory_id}`} tone="neutral" />
+                ) : null}
+              </View>
+            ) : null}
+            <TextInput
+              style={styles.input}
+              value={personaDraft.name}
+              onChangeText={(name) => setPersonaDraft((prev) => ({ ...prev, name }))}
+              placeholder="Companion name (1..24 chars)"
+              placeholderTextColor={colors.textMuted}
+              maxLength={24}
+            />
+            <TextInput
+              style={styles.input}
+              value={personaDraft.description}
+              onChangeText={(description) => setPersonaDraft((prev) => ({ ...prev, description }))}
+              placeholder="Persona description (max 40 chars)"
+              placeholderTextColor={colors.textMuted}
+              maxLength={40}
+            />
+            <Text style={styles.label}>Style</Text>
+            <View style={styles.row}>
+              {(['friendly', 'concise', 'formal'] as const).map((style) => (
+                <Pressable
+                  key={style}
+                  style={personaDraft.style === style ? styles.btnPrimary : styles.btn}
+                  onPress={() => setPersonaDraft((prev) => ({ ...prev, style }))}
+                >
+                  <Text
+                    style={personaDraft.style === style ? styles.btnPrimaryText : styles.btnText}
+                  >
+                    {style}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.label}>Verbosity &amp; Expression</Text>
+            <View style={styles.row}>
+              {(['brief', 'balanced', 'detailed'] as const).map((verbosity) => (
+                <Pressable
+                  key={verbosity}
+                  style={personaDraft.verbosity === verbosity ? styles.btnPrimary : styles.btn}
+                  onPress={() => setPersonaDraft((prev) => ({ ...prev, verbosity }))}
+                >
+                  <Text
+                    style={
+                      personaDraft.verbosity === verbosity ? styles.btnPrimaryText : styles.btnText
+                    }
+                  >
+                    {verbosity}
+                  </Text>
+                </Pressable>
+              ))}
+              {(['restrained', 'expressive'] as const).map((expression) => (
+                <Pressable
+                  key={expression}
+                  style={personaDraft.expression === expression ? styles.btnPrimary : styles.btn}
+                  onPress={() => setPersonaDraft((prev) => ({ ...prev, expression }))}
+                >
+                  <Text
+                    style={
+                      personaDraft.expression === expression ? styles.btnPrimaryText : styles.btnText
+                    }
+                  >
+                    {expression}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.label}>Preferred Response Language</Text>
+            <View style={styles.row}>
+              {(['auto', 'zh-CN', 'en-US'] as const).map((language) => (
+                <Pressable
+                  key={language}
+                  style={personaDraft.language === language ? styles.btnPrimary : styles.btn}
+                  onPress={() => setPersonaDraft((prev) => ({ ...prev, language }))}
+                >
+                  <Text
+                    style={
+                      personaDraft.language === language ? styles.btnPrimaryText : styles.btnText
+                    }
+                  >
+                    {language}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.row}>
+              <Pressable
+                style={styles.btnPrimary}
+                disabled={personaBusy || !personaDraft.name.trim()}
+                onPress={() => void handleSavePersona()}
+              >
+                <Text style={styles.btnPrimaryText}>Save Persona</Text>
+              </Pressable>
+              <Pressable
+                style={styles.btn}
+                disabled={personaBusy}
+                onPress={() => void loadPersona()}
+              >
+                <Text style={styles.btnText}>Reload</Text>
+              </Pressable>
+            </View>
+          </>
         ) : null}
       </View>
 

@@ -4,6 +4,7 @@ import type {
   AuditStreamRecord,
   CanceledDevicePairingTicket,
   ChatCancellation,
+  ChatPurpose,
   ChatResponse,
   CompanionMemoryItem,
   CompanionMemoryList,
@@ -21,6 +22,7 @@ import type {
   DeviceSpeakerStatus,
   DeviceVoiceHealth,
   HealthInfo,
+  InteractionEvent,
   InteractionExecutionResult,
   InteractionPresetId,
   IssuedDeviceCredential,
@@ -37,6 +39,8 @@ import type {
   OwnedApproval,
   OwnedApprovals,
   OwnedTaskHistory,
+  PersonalityPreferences,
+  PersonalitySnapshot,
   RevokedDeviceCredential,
   SavedTranscript,
   SecurityGovernanceLog,
@@ -44,6 +48,7 @@ import type {
   SentinelNoticeFeed,
   ServerNoticeReceipts,
   StoreCoverageSummary,
+  TaskInteraction,
   TaskTrace,
   TimelineSource,
   UnifiedTimelineResponse,
@@ -66,6 +71,7 @@ import type {
 export interface ChatRequestOptions {
   requestId?: string;
   modelProfileId?: string | null;
+  modelPurpose?: ChatPurpose | null;
   maxModelCalls?: number;
   signal?: AbortSignal;
 }
@@ -81,6 +87,13 @@ export interface CoCoClient {
     text: string,
     deviceId?: string,
     conversationId?: string,
+    options?: ChatRequestOptions,
+  ): Promise<ChatResponse>;
+  streamChat(
+    text: string,
+    deviceId: string | undefined,
+    conversationId: string | undefined,
+    onEvent: (event: InteractionEvent) => void,
     options?: ChatRequestOptions,
   ): Promise<ChatResponse>;
   cancelChatRequest(requestId: string, signal?: AbortSignal): Promise<ChatCancellation>;
@@ -161,9 +174,17 @@ export interface CoCoClient {
     memoryId: string,
     signal?: AbortSignal,
   ): Promise<{ deleted: true; memory_id: string; key: string }>;
+  personality(signal?: AbortSignal): Promise<PersonalitySnapshot>;
+  savePersonality(
+    preferences: PersonalityPreferences,
+    retentionDays?: number,
+    signal?: AbortSignal,
+  ): Promise<PersonalitySnapshot>;
 
   // Bounded multi-step workflows
   ownedTaskHistory(signal?: AbortSignal): Promise<OwnedTaskHistory>;
+  taskInteraction(taskId: string, signal?: AbortSignal): Promise<TaskInteraction>;
+  withdrawTaskApprovals(taskId: string, signal?: AbortSignal): Promise<TaskInteraction>;
   recentWorkflows(signal?: AbortSignal): Promise<WorkflowRecentList>;
   getWorkflow(taskId: string, signal?: AbortSignal): Promise<WorkflowSnapshot>;
   workflowResult(taskId: string, signal?: AbortSignal): Promise<WorkflowFinalResult>;

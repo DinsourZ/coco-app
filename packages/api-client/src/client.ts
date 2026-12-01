@@ -17,9 +17,16 @@ import {
   readSentinelNotices,
   readReplyWav,
   readAiTurnUsage,
+  readChatStream,
+  readModelContextBudget,
+  readModelRuntimeLimits,
+  readPersonalitySnapshot,
+  readPurposeProfiles,
+  readTaskInteraction,
   readTaskTrace,
   readOwnedTaskHistory,
   type OwnedTaskHistory,
+  validatePersonalityPreferences,
   validTaskTraceId,
   validWorkflowTaskId,
   readWithdrawnApproval,
@@ -62,6 +69,7 @@ import {
   type MobilePushRegistrationInput,
   type MobilePushRegistrationReceipt,
   type MobilePushStatus,
+  type InteractionEvent,
   type InteractionExecutionResult,
   type InteractionPresetId,
   type IssuedDeviceCredential,
@@ -72,6 +80,8 @@ import {
   type OperatorIdentityInfo,
   type OwnedApproval,
   type OwnedApprovals,
+  type PersonalityPreferences,
+  type PersonalitySnapshot,
   type RevokedDeviceCredential,
   type SavedConversation,
   type SavedTranscript,
@@ -80,6 +90,7 @@ import {
   type SentinelNoticeFeed,
   type ServerNoticeReceipts,
   type StoreCoverageSummary,
+  type TaskInteraction,
   type TaskTrace,
   type TimelineSource,
   type UnifiedTimelineResponse,
@@ -318,6 +329,7 @@ export class HttpCoCoClient implements CoCoClient {
         device_id: deviceId ?? null,
         ...(options.requestId ? { request_id: options.requestId } : {}),
         ...(options.modelProfileId ? { model_profile_id: options.modelProfileId } : {}),
+        ...(options.modelPurpose ? { model_purpose: options.modelPurpose } : {}),
         ...(options.maxModelCalls !== undefined ? { max_model_calls: options.maxModelCalls } : {}),
         ...(conversationId ? { conversation_id: conversationId, remember: true } : {}),
       }),
@@ -325,6 +337,74 @@ export class HttpCoCoClient implements CoCoClient {
       if (options.signal?.aborted || revision !== this.auth.getRevision('console')) throw new Error('Chat request scope changed');
       return { ...response, ai_usage: readAiTurnUsage(response.ai_usage) };
     });
+  }
+
+  streamChat(
+    text: string,
+    deviceId: string | undefined,
+    conversationId: string | undefined,
+    onEvent: (event: InteractionEvent) => void,
+    options: ChatRequestOptions = {},
+  ): Promise<ChatResponse> {
+    if (!options.requestId || !validChatRequestId(options.requestId)) {
+      return Promise.reject(new Error('Streaming chat requires a valid 32-hex request identity'));
+    }
+    const streamConvId = conversationId ?? 'default';
+    if (!validConversationId(streamConvId)) {
+      return Promise.reject(new Error('Invalid conversation identity'));
+    }
+    const requestId = options.requestId;
+    const revision = this.auth.getRevision('console');
+    return this.authFetch<ChatResponse>(
+      'console',
+      '/api/chat',
+      {
+        method: 'POST',
+        signal: options.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          text,
+          device_id: deviceId ?? null,
+          request_id: requestId,
+          conversation_id: streamConvId,
+          remember: Boolean(conversationId),
+          ...(options.modelProfileId ? { model_profile_id: options.modelProfileId } : {}),
+          ...(options.modelPurpose ? { model_purpose: options.modelPurpose } : {}),
+          ...(options.maxModelCalls !== undefined ? { max_model_calls: options.maxModelCalls } : {}),
+        }),
+      },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<ChatResponse>(response);
+        }
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json')) {
+          const syncRes = await parseJsonOrThrow<ChatResponse>(response);
+          if (options.signal?.aborted || revision !== this.auth.getRevision('console')) {
+            throw new Error('Chat request scope changed');
+          }
+          return { ...syncRes, ai_usage: readAiTurnUsage(syncRes.ai_usage) };
+        }
+        const streamed = await readChatStream(
+          response,
+          requestId,
+          conversationId,
+          (ev) => {
+            if (!options.signal?.aborted && revision === this.auth.getRevision('console')) {
+              onEvent(ev);
+            }
+          },
+          options.signal,
+        );
+        if (options.signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Chat request scope changed');
+        }
+        return { ...streamed, ai_usage: readAiTurnUsage(streamed.ai_usage) };
+      },
+    );
   }
 
   cancelChatRequest(requestId: string, signal?: AbortSignal): Promise<ChatCancellation> {
@@ -661,20 +741,47 @@ export class HttpCoCoClient implements CoCoClient {
     return this.publicFetch<VoiceRuntimeStatus>('/api/voice/runtime', { signal });
   }
 
+  private normalizeProfileCatalog(raw: Record<string, unknown>): AiProfileCatalog {
+    const profiles = Array.isArray(raw.profiles)
+      ? raw.profiles
+          .filter((p): p is Record<string, unknown> => isRecord(p) && typeof p.id === 'string')
+          .map((p) => ({
+            id: String(p.id),
+            label: typeof p.label === 'string' ? p.label : String(p.id),
+            model: typeof p.model === 'string' ? p.model : 'unknown',
+            configured: Boolean(p.configured),
+            ...(typeof p.active === 'boolean' ? { active: p.active } : {}),
+            ...(typeof p.breaker_state === 'string' ? { breaker_state: p.breaker_state } : {}),
+            context_budget: readModelContextBudget(p.context_budget),
+          }))
+      : [];
+    return {
+      active_profile_id: typeof raw.active_profile_id === 'string' ? raw.active_profile_id : null,
+      fallback_order: Array.isArray(raw.fallback_order)
+        ? raw.fallback_order.filter((x): x is string => typeof x === 'string')
+        : [],
+      profiles,
+      purpose_profiles: readPurposeProfiles(raw.purpose_profiles),
+      runtime_limits: readModelRuntimeLimits(raw.runtime_limits),
+    };
+  }
+
   aiProfiles(signal?: AbortSignal): Promise<AiProfileCatalog> {
-    return this.authFetch<AiProfileCatalog>('console', '/api/ai/profiles', { signal });
+    return this.authFetch<Record<string, unknown>>('console', '/api/ai/profiles', { signal }).then(
+      (raw) => this.normalizeProfileCatalog(raw),
+    );
   }
 
   selectAiProfile(profileId: string, signal?: AbortSignal): Promise<AiProfileCatalog> {
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profileId)) {
       return Promise.reject(new Error('Invalid model profile identity'));
     }
-    return this.authFetch<AiProfileCatalog>('console', '/api/ai/profiles/active', {
+    return this.authFetch<Record<string, unknown>>('console', '/api/ai/profiles/active', {
       method: 'PUT',
       signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile_id: profileId }),
-    });
+    }).then((raw) => this.normalizeProfileCatalog(raw));
   }
 
   memories(
@@ -721,6 +828,101 @@ export class HttpCoCoClient implements CoCoClient {
       'console',
       `/api/memory/items/${pathPart(memoryId)}`,
       { method: 'DELETE', signal },
+    );
+  }
+
+  personality(signal?: AbortSignal): Promise<PersonalitySnapshot> {
+    const revision = this.auth.getRevision('console');
+    return this.authFetch('console', '/api/memory/personality', { signal }, async (response) => {
+      if (!response.ok) {
+        return parseJsonOrThrow<PersonalitySnapshot>(response);
+      }
+      const value = await readExactJson(response, 8192);
+      if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+        throw new Error('Personality scope changed');
+      }
+      return readPersonalitySnapshot(value);
+    });
+  }
+
+  savePersonality(
+    preferences: PersonalityPreferences,
+    retentionDays = 30,
+    signal?: AbortSignal,
+  ): Promise<PersonalitySnapshot> {
+    let checked: PersonalityPreferences;
+    try {
+      checked = validatePersonalityPreferences(preferences);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
+      return Promise.reject(new Error('Invalid personality retention window'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      '/api/memory/personality',
+      {
+        method: 'PUT',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: checked, retention_days: retentionDays }),
+      },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<PersonalitySnapshot>(response);
+        }
+        const value = await readExactJson(response, 8192);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Personality scope changed');
+        }
+        return readPersonalitySnapshot(value);
+      },
+    );
+  }
+
+  taskInteraction(taskId: string, signal?: AbortSignal): Promise<TaskInteraction> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid task identity'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/operations/tasks/${pathPart(taskId)}/interaction`,
+      { signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<TaskInteraction>(response);
+        }
+        const value = await readExactJson(response, 131072);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Task interaction scope changed');
+        }
+        return readTaskInteraction(value, taskId);
+      },
+    );
+  }
+
+  withdrawTaskApprovals(taskId: string, signal?: AbortSignal): Promise<TaskInteraction> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid task identity'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/operations/tasks/${pathPart(taskId)}/interaction/withdraw`,
+      { method: 'POST', signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<TaskInteraction>(response);
+        }
+        const value = await readExactJson(response, 131072);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Task interaction scope changed');
+        }
+        return readTaskInteraction(value, taskId);
+      },
     );
   }
 
@@ -1190,11 +1392,12 @@ export class HttpCoCoClient implements CoCoClient {
         !isRecord(raw) ||
         raw.device_id !== deviceId ||
         typeof raw.online !== 'boolean' ||
-        !isRecord(raw.voice)
+        (!isRecord(raw.voice) && !isRecord(raw.device))
       ) {
         throw new ApiError(502, 'Invalid device voice health response');
       }
-      const parsedAec = readAecFrontendReport(raw.voice.aec_frontend) ?? {
+      const voiceSource = isRecord(raw.voice) ? raw.voice : (raw.device as Record<string, unknown>);
+      const parsedAec = readAecFrontendReport(voiceSource.aec_frontend) ?? {
         freshness: 'UNKNOWN' as const,
         report_age_ms: null,
         max_report_age_ms: null,
@@ -1202,43 +1405,125 @@ export class HttpCoCoClient implements CoCoClient {
         scope: 'SOFTWARE_SAMPLE' as const,
         transit_age_known: false as const,
       };
-      const convRaw = isRecord(raw.conversation) ? raw.conversation : null;
+      const parseServerTurn = (t: unknown) => {
+        if (!isRecord(t)) return null;
+        const turnId =
+          typeof t.turn_id === 'string'
+            ? t.turn_id
+            : typeof t.trace_id === 'string'
+              ? t.trace_id
+              : typeof t.request_id === 'string'
+                ? t.request_id
+                : null;
+        if (!turnId) return null;
+        const approvalIds = Array.isArray(t.approval_ids)
+          ? t.approval_ids.filter((id): id is string => typeof id === 'string' && validWorkflowTaskId(id))
+          : undefined;
+        return {
+          turn_id: turnId,
+          transcript: typeof t.transcript === 'string' ? t.transcript : '',
+          reply_text: typeof t.reply_text === 'string' ? t.reply_text : '',
+          status:
+            typeof t.status === 'string'
+              ? t.status
+              : t.active === true
+                ? 'running'
+                : t.ok === true
+                  ? 'completed'
+                  : 'failed',
+          ...(typeof t.stage === 'string' ? { stage: t.stage } : {}),
+          ...(typeof t.active === 'boolean' ? { active: t.active } : {}),
+          ...(typeof t.bound_generation === 'number' ? { bound_generation: t.bound_generation } : {}),
+          ...(typeof t.task_id === 'string' && validWorkflowTaskId(t.task_id)
+            ? { task_id: t.task_id }
+            : { task_id: null }),
+          ...(approvalIds ? { approval_ids: approvalIds } : {}),
+          ...(typeof t.pending_approval_count === 'number'
+            ? { pending_approval_count: t.pending_approval_count }
+            : {}),
+          ...(typeof t.sentence_streaming === 'boolean'
+            ? { sentence_streaming: t.sentence_streaming }
+            : {}),
+          ...(typeof t.first_speakable_segment_ms === 'number' || t.first_speakable_segment_ms === null
+            ? { first_speakable_segment_ms: t.first_speakable_segment_ms as number | null }
+            : {}),
+          audio_dispatched_ms:
+            typeof t.audio_dispatched_ms === 'number' ? t.audio_dispatched_ms : null,
+          audio_id: typeof t.audio_id === 'string' ? t.audio_id : null,
+          audio_sent: Boolean(t.audio_sent),
+          ...(typeof t.tts_segments_dispatched === 'number'
+            ? { tts_segments_dispatched: t.tts_segments_dispatched }
+            : {}),
+          ...(typeof t.tts_segments_played === 'number'
+            ? { tts_segments_played: t.tts_segments_played }
+            : {}),
+          ...(typeof t.tts_stream_complete === 'boolean'
+            ? { tts_stream_complete: t.tts_stream_complete }
+            : {}),
+          tool_calls: typeof t.tool_calls === 'number' ? t.tool_calls : null,
+          started_at: typeof t.started_at === 'number' ? t.started_at : 0,
+        };
+      };
+      const serverRaw = isRecord(raw.server) ? raw.server : null;
+      const convRaw = isRecord(raw.conversation)
+        ? raw.conversation
+        : isRecord(serverRaw?.conversation)
+          ? serverRaw.conversation
+          : null;
+      const activeTurn = parseServerTurn(serverRaw?.active_turn);
+      const lastTurn = parseServerTurn(serverRaw?.last_turn);
       const turns = Array.isArray(convRaw?.turns)
         ? convRaw.turns
-            .filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.turn_id === 'string')
-            .map((t) => ({
-              turn_id: String(t.turn_id),
-              transcript: typeof t.transcript === 'string' ? t.transcript : '',
-              reply_text: typeof t.reply_text === 'string' ? t.reply_text : '',
-              status: typeof t.status === 'string' ? t.status : 'unknown',
-              audio_dispatched_ms:
-                typeof t.audio_dispatched_ms === 'number' ? t.audio_dispatched_ms : null,
-              audio_id: typeof t.audio_id === 'string' ? t.audio_id : null,
-              audio_sent: Boolean(t.audio_sent),
-              ...(typeof t.tts_segments_dispatched === 'number'
-                ? { tts_segments_dispatched: t.tts_segments_dispatched }
-                : {}),
-              ...(typeof t.tts_segments_played === 'number'
-                ? { tts_segments_played: t.tts_segments_played }
-                : {}),
-              ...(typeof t.tts_stream_complete === 'boolean'
-                ? { tts_stream_complete: t.tts_stream_complete }
-                : {}),
-              tool_calls: typeof t.tool_calls === 'number' ? t.tool_calls : null,
-              started_at: typeof t.started_at === 'number' ? t.started_at : 0,
-            }))
-        : undefined;
+            .map((t) => parseServerTurn(t))
+            .filter((t): t is NonNullable<ReturnType<typeof parseServerTurn>> => t !== null)
+        : lastTurn
+          ? [lastTurn]
+          : undefined;
       return {
         device_id: deviceId,
         online: raw.online,
         voice: {
-          ...(raw.voice as DeviceVoiceHealth['voice']),
+          state:
+            typeof voiceSource.state === 'string'
+              ? voiceSource.state
+              : typeof voiceSource.voice_state === 'string'
+                ? voiceSource.voice_state
+                : null,
+          pause_reason:
+            typeof voiceSource.pause_reason === 'string'
+              ? voiceSource.pause_reason
+              : typeof voiceSource.voice_pause_reason === 'string'
+                ? voiceSource.voice_pause_reason
+                : null,
+          autostart:
+            typeof voiceSource.autostart === 'boolean'
+              ? voiceSource.autostart
+              : typeof voiceSource.voice_autostart === 'boolean'
+                ? voiceSource.voice_autostart
+                : null,
+          muted:
+            typeof voiceSource.muted === 'boolean'
+              ? voiceSource.muted
+              : typeof voiceSource.voice_muted === 'boolean'
+                ? voiceSource.voice_muted
+                : null,
+          mic_owned:
+            typeof voiceSource.mic_owned === 'boolean'
+              ? voiceSource.mic_owned
+              : typeof voiceSource.voice_mic_owned === 'boolean'
+                ? voiceSource.voice_mic_owned
+                : null,
+          aec: typeof voiceSource.aec === 'string' ? voiceSource.aec : null,
+          vad_tuning: typeof voiceSource.vad_tuning === 'string' ? voiceSource.vad_tuning : null,
+          duplex_mode: typeof voiceSource.duplex_mode === 'string' ? voiceSource.duplex_mode : null,
           aec_frontend: parsedAec,
         },
-        conversation: convRaw
+        active_turn: activeTurn,
+        last_turn: lastTurn,
+        conversation: convRaw || lastTurn
           ? {
               conversation_id:
-                typeof convRaw.conversation_id === 'string' ? convRaw.conversation_id : null,
+                typeof convRaw?.conversation_id === 'string' ? convRaw.conversation_id : null,
               turns,
             }
           : null,

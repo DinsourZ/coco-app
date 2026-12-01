@@ -19,3 +19,7 @@ export * from './notificationInbox';
 export * from './taskHistory';
 export * from './deviceSpeaker';
 export * from './deviceOnboarding';
+export * from './personality';
+export * from './modelCapabilities';
+export * from './taskInteraction';
+export * from './chatStream';

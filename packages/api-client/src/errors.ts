@@ -2,6 +2,8 @@
 // Converts low-level HTTP/network errors into operator-safe UI text without
 // leaking raw proxy bodies, stack traces, or echoed credentials.
 
+import { ChatStreamError } from '@coco/protocol';
+
 export class ApiError extends Error {
   status: number;
   errorCode?: string;
@@ -67,6 +69,21 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
     }
     if (error.status === 404 && error.errorCode === 'DEVICE_NOT_REGISTERED') {
       return 'No retained authenticated device connection yet; complete one-time pairing on the device first.';
+    }
+    if (error.status === 404 && error.errorCode === 'INTERACTION_NOT_FOUND') {
+      return 'Task interaction record is not available for the current Console account.';
+    }
+    if (error.status === 400 && error.errorCode === 'AI_PROFILE_UNAVAILABLE') {
+      return 'Selected AI model profile is not currently configured.';
+    }
+    if (error.status === 409 && error.errorCode === 'AI_CONTEXT_TOO_LARGE') {
+      return 'Request exceeds the model context budget. Shorten input or start a New Chat.';
+    }
+    if (error.status === 409 && error.errorCode === 'AI_MODEL_CAPABILITY_MISMATCH') {
+      return 'No authorized model satisfies the requested capabilities; choose a compatible profile.';
+    }
+    if (error.status === 409 && error.errorCode === 'INTERACTION_CHANGED') {
+      return 'Task or approval state changed during observation; refresh before continuing.';
     }
     if (error.status === 400 && error.errorCode === 'CONTROL_CONTEXT_INVALID') {
       return 'Control context is invalid. Refresh device state before confirming a command.';
@@ -216,6 +233,15 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
       return 'Backend temporarily unavailable.';
     }
     return `${fallback} (HTTP ${error.status})`;
+  }
+  if (error instanceof ChatStreamError) {
+    if (error.code === 'CHAT_CANCELLED') {
+      return 'This chat stream was cancelled. Previously executed actions are not rolled back, and pending approvals still require review.';
+    }
+    if (error.code === 'AI_CONTEXT_TOO_LARGE') {
+      return 'Request exceeds the model context budget. Shorten input or start a New Chat.';
+    }
+    return 'Chat stream interrupted before completion. Check retained task and approval state before retrying.';
   }
   if (error instanceof TypeError) {
     return 'Network request failed. Check backend URL and TLS reachability.';

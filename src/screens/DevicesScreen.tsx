@@ -680,6 +680,18 @@ export function DevicesScreen() {
                 Scope: SOFTWARE_SAMPLE · Duplex: {voiceHealth.voice.duplex_mode ?? 'HALF_DUPLEX'} ·
                 hardware_acoustic_verified=false (not full-duplex room acceptance).
               </Text>
+              {voiceHealth.active_turn?.active ? (
+                <Text style={styles.metaText}>
+                  [LIVE TURN] {voiceHealth.active_turn.turn_id}: stage=
+                  {voiceHealth.active_turn.stage ?? 'running'}
+                  {voiceHealth.active_turn.task_id
+                    ? ` · task=${voiceHealth.active_turn.task_id}`
+                    : ''}
+                  {voiceHealth.active_turn.sentence_streaming
+                    ? ` · sentenceStream first=${voiceHealth.active_turn.first_speakable_segment_ms ?? '?'}ms`
+                    : ''}
+                </Text>
+              ) : null}
               {(voiceHealth.conversation?.turns ?? []).slice(0, 3).map((turn) => {
                 const delivery = classifySpeechDelivery(turn);
                 return (
@@ -687,6 +699,10 @@ export function DevicesScreen() {
                     [{delivery}] {turn.turn_id}: segments{' '}
                     {turn.tts_segments_played ?? 0}/{turn.tts_segments_dispatched ?? 0} · tools=
                     {turn.tool_calls === null ? 'UNKNOWN (interrupted)' : turn.tool_calls}
+                    {turn.task_id ? ` · task=${turn.task_id}` : ''}
+                    {(turn.approval_ids?.length ?? 0) > 0
+                      ? ` · approvals=${turn.pending_approval_count ?? 0}/${turn.approval_ids?.length}`
+                      : ''}
                   </Text>
                 );
               })}

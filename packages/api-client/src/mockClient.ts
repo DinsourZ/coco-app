@@ -67,6 +67,11 @@ import {
   type MobilePushStatus,
   type DeviceSpeakerStatus,
   type DeviceOnboardingSnapshot,
+  type InteractionEvent,
+  type PersonalityPreferences,
+  type PersonalitySnapshot,
+  type TaskInteraction,
+  validatePersonalityPreferences,
   validateReplyWav,
 } from '@coco/protocol';
 import { ApiError } from './errors';
@@ -91,6 +96,25 @@ export class MockCoCoClient implements CoCoClient {
   private approvalList: Approval[];
   private activeProfileId = 'default-local';
   private memoryItems: CompanionMemoryItem[];
+  private personaState: {
+    saved: boolean;
+    preferences: PersonalityPreferences;
+    memory_id: string | null;
+    expires_at: number | null;
+  } = {
+    saved: false,
+    preferences: {
+      name: 'CoCo',
+      description: '友好、自然，依据真实状态回答。',
+      style: 'friendly',
+      language: 'auto',
+      voice_profile: null,
+      expression: 'restrained',
+      verbosity: 'brief',
+    },
+    memory_id: null,
+    expires_at: null,
+  };
   private workflows: Map<string, WorkflowSnapshot>;
   private workflowRequests = new Map<string, { taskId: string; intent: string }>();
   private workflowSeq = 1;
@@ -417,12 +441,22 @@ export class MockCoCoClient implements CoCoClient {
       });
     }
 
+    const resolvedProfile =
+      _options?.modelProfileId ??
+      (_options?.modelPurpose === 'DEEP_REASONING' ? 'reasoning-pro' : this.activeProfileId);
+    const routingReason = _options?.modelProfileId
+      ? 'EXPLICIT_PROFILE'
+      : _options?.modelPurpose
+        ? 'PURPOSE_PROFILE'
+        : 'DEFAULT_PROFILE';
+
     return {
       conversation_id: convId,
       text: reply,
       tool_calls: toolCalls,
       ai_backend: 'fallback_parser',
-      ai_profile_id: _options?.modelProfileId ?? this.activeProfileId,
+      ai_profile_id: resolvedProfile,
+      ai_routing_reason: routingReason,
       model_calls: {
         used: 1,
         limit: Math.max(1, Math.min(5, _options?.maxModelCalls ?? 5)),
@@ -430,6 +464,43 @@ export class MockCoCoClient implements CoCoClient {
       history_status: 'saved',
       task_id: `mock-task-${now}`,
     };
+  }
+
+  async streamChat(
+    text: string,
+    deviceId: string | undefined,
+    conversationId: string | undefined,
+    onEvent: (event: InteractionEvent) => void,
+    options: ChatRequestOptions = {},
+  ): Promise<ChatResponse> {
+    const reqId = options.requestId ?? 'a'.repeat(32);
+    const res = await this.chat(text, deviceId, conversationId, options);
+    const now = Date.now() / 1000;
+    const taskId = res.task_id ?? null;
+    const emit = (seq: number, round: number, type: string, payload: Record<string, unknown>) => {
+      onEvent({
+        schema_version: 1,
+        type,
+        request_id: reqId,
+        conversation_id: res.conversation_id,
+        task_id: taskId,
+        sequence: seq,
+        timestamp: now,
+        round,
+        payload,
+      });
+    };
+    emit(1, 0, 'interaction.started', { mode: 'NEGOTIATING', physical_execution: 'NOT_ESTABLISHED' });
+    emit(2, 1, 'response.started', { mode: 'NATIVE', profile_id: res.ai_profile_id ?? 'default-local' });
+    const midpoint = Math.max(1, Math.floor(res.text.length / 2));
+    emit(3, 1, 'response.delta', { text: res.text.slice(0, midpoint) });
+    if (midpoint < res.text.length) {
+      emit(4, 1, 'response.delta', { text: res.text.slice(midpoint) });
+      emit(5, 1, 'response.completed', { response: res });
+    } else {
+      emit(4, 1, 'response.completed', { response: res });
+    }
+    return res;
   }
 
   async cancelChatRequest(requestId: string): Promise<ChatCancellation> {
@@ -929,6 +1000,16 @@ export class MockCoCoClient implements CoCoClient {
         configured: true,
         active: this.activeProfileId === 'default-local',
         breaker_state: 'closed',
+        context_budget: {
+          input_byte_limit: 57_344,
+          estimated_input_token_limit: 28_672,
+          reserved_output_tokens: 4_096,
+          context_window_tokens: 32_768,
+          window_source: 'DECLARED' as const,
+          estimation: 'UTF8_BYTES_DIV_2' as const,
+          token_counts_exact: false as const,
+          guarantees_provider_fit: false as const,
+        },
       },
       {
         id: 'reasoning-pro',
@@ -937,12 +1018,36 @@ export class MockCoCoClient implements CoCoClient {
         configured: true,
         active: this.activeProfileId === 'reasoning-pro',
         breaker_state: 'closed',
+        context_budget: {
+          input_byte_limit: 98_304,
+          estimated_input_token_limit: 49_152,
+          reserved_output_tokens: 4_096,
+          context_window_tokens: 131_072,
+          window_source: 'DECLARED' as const,
+          estimation: 'UTF8_BYTES_DIV_2' as const,
+          token_counts_exact: false as const,
+          guarantees_provider_fit: false as const,
+        },
       },
     ];
     return {
       active_profile_id: this.activeProfileId,
       fallback_order: ['default-local'],
       profiles: items,
+      purpose_profiles: {
+        DEFAULT_CHAT: 'default-local',
+        FAST_CHAT: 'default-local',
+        DEEP_REASONING: 'reasoning-pro',
+        VOICE: 'default-local',
+      },
+      runtime_limits: {
+        connection_timeout_s: 5,
+        io_timeout_s: 30,
+        exchange_deadline_s: 45,
+        run_deadline_s: 90,
+        max_concurrency: 4,
+        retry_policy: 'NO_AUTOMATIC_RETRY',
+      },
     };
   }
 
@@ -1005,6 +1110,85 @@ export class MockCoCoClient implements CoCoClient {
     if (!existing) throw new ApiError(404, 'Memory item not found');
     this.memoryItems = this.memoryItems.filter((m) => m.memory_id !== memoryId);
     return { deleted: true, memory_id: existing.memory_id, key: existing.key };
+  }
+
+  async personality(): Promise<PersonalitySnapshot> {
+    return {
+      schema_version: 1,
+      state: this.personaState.saved ? 'SAVED' : 'DEFAULT',
+      preferences: { ...this.personaState.preferences },
+      memory_id: this.personaState.memory_id,
+      expires_at: this.personaState.expires_at,
+      grants_control_authority: false,
+      changes_voice_configuration: false,
+    };
+  }
+
+  async savePersonality(
+    preferences: PersonalityPreferences,
+    retentionDays = 30,
+  ): Promise<PersonalitySnapshot> {
+    const checked = validatePersonalityPreferences(preferences);
+    const now = Math.floor(Date.now() / 1000);
+    const memId = this.personaState.memory_id ?? 'mem-mock-persona-01';
+    this.personaState = {
+      saved: true,
+      preferences: checked,
+      memory_id: memId,
+      expires_at: now + retentionDays * 86_400,
+    };
+    return this.personality();
+  }
+
+  async taskInteraction(taskId: string): Promise<TaskInteraction> {
+    const now = Math.floor(Date.now() / 1000);
+    const pending = this.approvalList.filter((a) => a.status === 'pending');
+    const interactionId = 'a'.repeat(32);
+    const convId = 'conv-mock-interaction';
+    const approvals: TaskInteraction['approvals'] = pending.slice(0, 2).map((a, idx) => ({
+      approval_id: a.approval_id,
+      tool: a.tool.replace(/\./g, '_'),
+      status: a.status,
+      decision: 'PENDING',
+      execution: 'WAITING_APPROVAL',
+      created_at: a.created_at,
+      expires_at: a.created_at + 300,
+      decided_at: null,
+      step_id: `step-${String(idx + 1).padStart(32, '0')}`,
+      step_index: idx + 1,
+      round_index: 1,
+      interaction_id: interactionId,
+      conversation_id: convId,
+      result_summary: a.result_summary ?? null,
+      withdrawable: !taskId.startsWith('task-voice'),
+    }));
+    return {
+      schema_version: 1,
+      scope: 'CURRENT_OWNER_RETAINED',
+      task_id: taskId,
+      request_status: 'succeeded',
+      interaction_state: approvals.length > 0 ? 'WAITING_APPROVAL' : 'RESPONSE_READY',
+      generated_at: now,
+      task_storage: 'PROCESS_LOCAL',
+      approval_storage: 'PROCESS_LOCAL',
+      interaction_id: approvals.length > 0 ? interactionId : null,
+      conversation_id: approvals.length > 0 ? convId : null,
+      correlation: approvals.length > 0 ? 'COMPLETE' : 'LEGACY_OR_NO_APPROVAL',
+      has_more: false,
+      approvals,
+      effects_confirmed: false,
+      automatic_resume: false,
+      new_summary_allowed: false,
+    };
+  }
+
+  async withdrawTaskApprovals(taskId: string): Promise<TaskInteraction> {
+    for (const a of this.approvalList) {
+      if (a.status === 'pending' && !taskId.startsWith('task-voice')) {
+        a.status = 'withdrawn';
+      }
+    }
+    return this.taskInteraction(taskId);
   }
 
   async recentWorkflows(): Promise<WorkflowRecentList> {
@@ -1890,6 +2074,10 @@ export class MockCoCoClient implements CoCoClient {
             transcript: 'Check battery and posture',
             reply_text: 'Telemetry nominal. Standing by in safe idle.',
             status: 'completed',
+            stage: 'playback',
+            task_id: 'task-voice-mock-02',
+            approval_ids: [],
+            pending_approval_count: 0,
             audio_sent: true,
             tts_segments_dispatched: 2,
             tts_segments_played: 2,

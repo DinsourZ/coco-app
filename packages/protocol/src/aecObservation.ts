@@ -48,6 +48,14 @@ export interface DeviceVoiceTurn {
   transcript: string;
   reply_text: string;
   status: string;
+  stage?: string;
+  active?: boolean;
+  bound_generation?: number | null;
+  task_id?: string | null;
+  approval_ids?: string[];
+  pending_approval_count?: number;
+  sentence_streaming?: boolean;
+  first_speakable_segment_ms?: number | null;
   audio_dispatched_ms?: number | null;
   audio_id?: string | null;
   audio_sent: boolean;

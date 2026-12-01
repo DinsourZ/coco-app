@@ -4,6 +4,11 @@
 import type { DisplayObservation } from './displayObservation';
 import type { ApprovalStatus } from './ownedApprovals';
 import type { AecFrontendReport, DeviceVoiceTurn } from './aecObservation';
+import type {
+  ModelContextBudget,
+  ModelPurposeKey,
+  ModelRuntimeLimits,
+} from './modelCapabilities';
 
 export type AccessRole = 'console' | 'approver' | 'audit';
 
@@ -50,6 +55,7 @@ export interface ChatResponse {
   tool_calls: ToolCallRecord[];
   ai_backend: 'openai_compatible' | 'fallback_parser';
   ai_profile_id?: string | null;
+  ai_routing_reason?: string | null;
   ai_usage?: AiTurnUsage | null;
   model_calls?: { used: number; limit: number } | null;
   history_status?: 'disabled' | 'saved' | 'not_saved' | 'bypassed';
@@ -338,12 +344,15 @@ export interface AiProfileSummary {
   configured: boolean;
   active?: boolean;
   breaker_state?: string;
+  context_budget?: ModelContextBudget | null;
 }
 
 export interface AiProfileCatalog {
   active_profile_id: string | null;
   fallback_order: string[];
   profiles: AiProfileSummary[];
+  purpose_profiles?: Partial<Record<ModelPurposeKey, string>>;
+  runtime_limits?: ModelRuntimeLimits | null;
 }
 
 export type MemoryCategory = 'profile' | 'preference' | 'fact' | 'routine' | 'note';
@@ -806,6 +815,8 @@ export interface DeviceVoiceHealth {
     vad_tuning?: string | null;
     duplex_mode?: string | null;
   };
+  active_turn?: DeviceVoiceTurn | null;
+  last_turn?: DeviceVoiceTurn | null;
   conversation?: {
     conversation_id?: string | null;
     turns?: DeviceVoiceTurn[];
