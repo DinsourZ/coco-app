@@ -87,6 +87,14 @@ export interface DeviceInfo {
   online: boolean;
   firmware?: string | null;
   protocol_version?: string | null;
+  hardware_inventory?: {
+    revision: 1;
+    board_profile: string;
+    chip_target: string;
+    flash_addressable_bytes: number | null;
+    flash_detected_bytes: number | null;
+    psram_heap_total_bytes: number;
+  } | null;
   capabilities: string[];
   state: string;
   display?: DisplayObservation | null;

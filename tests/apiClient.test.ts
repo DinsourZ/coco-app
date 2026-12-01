@@ -300,4 +300,46 @@ describe('HttpCoCoClient backend contract', () => {
     staleWithLevel = true;
     await expect(client.deviceSpeakerStatus('coco-01')).rejects.toThrow(/Invalid speaker level/);
   });
+
+  it('validates 5-step device onboarding discovery and board inventory across Mock and HTTP clients', async () => {
+    const { MockCoCoClient } = await import('@coco/api-client');
+    const mock = new MockCoCoClient();
+    const mockSnap = await mock.deviceOnboarding('mock-coco-01');
+    expect(mockSnap.software_state).toBe('DISCOVERED');
+    expect(mockSnap.discovery.inventory?.chip_target).toBe('esp32s3');
+    expect(mockSnap.steps).toHaveLength(5);
+    expect(mockSnap.grants_control_authority).toBe(false);
+
+    await expect(mock.deviceOnboarding('unknown-unit-99')).rejects.toMatchObject({
+      status: 404,
+      errorCode: 'DEVICE_NOT_REGISTERED',
+    });
+    expect(operatorErrorMessage(new ApiError(404, 'missing', 'DEVICE_NOT_REGISTERED'))).toContain(
+      'one-time pairing',
+    );
+
+    const auth = new InMemoryAuthStore();
+    auth.setToken('console', SYNTHETIC_CONSOLE_TOKEN);
+    let tamperAuthority = false;
+    const http = new HttpCoCoClient({
+      config: { baseUrl: SYNTHETIC_HTTPS_URL },
+      auth,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            ...mockSnap,
+            device_id: 'coco-01',
+            grants_control_authority: tamperAuthority,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    });
+
+    const liveSnap = await http.deviceOnboarding('coco-01');
+    expect(liveSnap.device_id).toBe('coco-01');
+    expect(liveSnap.discovery.inventory?.flash_detected_bytes).toBe(16_777_216);
+
+    tamperAuthority = true;
+    await expect(http.deviceOnboarding('coco-01')).rejects.toThrow(/Invalid device onboarding snapshot/);
+  });
 });

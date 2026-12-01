@@ -16,6 +16,7 @@ import {
   receiveAecFrontendReport,
   type DeviceCredential,
   type DeviceInfo,
+  type DeviceOnboardingSnapshot,
   type DeviceOtaReadinessSummary,
   type DevicePkiCertificateSummary,
   type DeviceSpeakerStatus,
@@ -65,6 +66,7 @@ export function DevicesScreen() {
   const [govLoading, setGovLoading] = useState(false);
   const [otaReadiness, setOtaReadiness] = useState<DeviceOtaReadinessSummary | null>(null);
   const [otaReadinessError, setOtaReadinessError] = useState<string | null>(null);
+  const [onboardingSnap, setOnboardingSnap] = useState<DeviceOnboardingSnapshot | null>(null);
   const [pkiCerts, setPkiCerts] = useState<DevicePkiCertificateSummary[]>([]);
   const [timelineItems, setTimelineItems] = useState<UnifiedTimelineItem[]>([]);
   const [timelineUnread, setTimelineUnread] = useState(0);
@@ -89,7 +91,7 @@ export function DevicesScreen() {
     const requestedAt = sampleClock();
     let nextOtaError: string | null = null;
     try {
-      const [tl, pki, ota, notices, receipts, vh] = await Promise.all([
+      const [tl, pki, ota, notices, receipts, vh, ob] = await Promise.all([
         client.deviceTimeline({ deviceId: selectedDeviceId, limit: 25 }).catch(() => null),
         client.devicePkiCertificates(selectedDeviceId ?? undefined).catch(() => null),
         selectedDeviceId
@@ -103,6 +105,9 @@ export function DevicesScreen() {
         selectedDeviceId
           ? client.deviceVoiceHealth(selectedDeviceId).catch(() => null)
           : Promise.resolve(null),
+        selectedDeviceId
+          ? client.deviceOnboarding(selectedDeviceId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       const receivedAt = sampleClock();
       setTimelineItems(tl?.items ?? []);
@@ -113,6 +118,7 @@ export function DevicesScreen() {
       setSentinelNotices(notices?.events ?? []);
       setSyncedReceiptKeys(new Set(receipts?.keys ?? []));
       setVoiceHealth(vh);
+      setOnboardingSnap(ob);
       setTimedAec(
         vh ? receiveAecFrontendReport(vh.voice.aec_frontend, requestedAt, receivedAt) : null,
       );
@@ -615,6 +621,40 @@ export function DevicesScreen() {
       {govOpen ? (
         <View style={styles.card}>
           {govLoading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+          {onboardingSnap ? (
+            <View style={{ gap: 4 }}>
+              <Text style={styles.deviceId}>
+                Onboarding &amp; Board Inventory ({onboardingSnap.device_id}) ·{' '}
+                {onboardingSnap.software_state}
+              </Text>
+              <Text style={styles.metaText}>
+                Steps:{' '}
+                {onboardingSnap.steps.map((s) => `${s.id}=${s.state}`).join(' · ')}
+              </Text>
+              {onboardingSnap.discovery.inventory ? (
+                <Text style={styles.metaText}>
+                  Board: {onboardingSnap.discovery.inventory.board_profile} (
+                  {onboardingSnap.discovery.inventory.chip_target}) · Addressable Flash{' '}
+                  {onboardingSnap.discovery.inventory.flash_addressable_bytes !== null
+                    ? `${Math.round(onboardingSnap.discovery.inventory.flash_addressable_bytes / (1024 * 1024))} MiB`
+                    : 'N/A'}{' '}
+                  · Physical Flash{' '}
+                  {onboardingSnap.discovery.inventory.flash_detected_bytes !== null
+                    ? `${Math.round(onboardingSnap.discovery.inventory.flash_detected_bytes / (1024 * 1024))} MiB`
+                    : 'N/A'}{' '}
+                  · PSRAM{' '}
+                  {Math.round(
+                    onboardingSnap.discovery.inventory.psram_heap_total_bytes / (1024 * 1024),
+                  )}{' '}
+                  MiB
+                </Text>
+              ) : null}
+              <Text style={styles.mutedText}>
+                Source: {onboardingSnap.source} · {onboardingSnap.hardware_acceptance} (discovery
+                never grants control authority).
+              </Text>
+            </View>
+          ) : null}
           {voiceHealth ? (
             <View style={styles.warnBox}>
               <Text style={styles.deviceId}>

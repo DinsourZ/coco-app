@@ -14,6 +14,7 @@ import type {
   DeviceCredentialList,
   DeviceInfo,
   DeviceInteractionState,
+  DeviceOnboardingSnapshot,
   DeviceOtaReadinessSummary,
   DevicePairingTicketList,
   DevicePkiCertificateList,
@@ -119,6 +120,7 @@ export interface CoCoClient {
     context?: ControlContext,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>>;
+  deviceOnboarding(deviceId: string, signal?: AbortSignal): Promise<DeviceOnboardingSnapshot>;
 
   // Device pairing tickets (console role)
   pairingTickets(signal?: AbortSignal): Promise<DevicePairingTicketList>;

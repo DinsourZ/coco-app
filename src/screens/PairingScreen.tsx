@@ -13,6 +13,7 @@ import { operatorErrorMessage } from '@coco/api-client';
 import {
   isValidDeviceId,
   type CreatedDevicePairingTicket,
+  type DeviceOnboardingSnapshot,
   type DevicePairingTicket,
 } from '@coco/protocol';
 import { QrCodeMatrix } from '../components/QrCodeMatrix';
@@ -40,6 +41,9 @@ export function PairingScreen() {
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [onboarding, setOnboarding] = useState<DeviceOnboardingSnapshot | null>(null);
+  const [onboardingBusy, setOnboardingBusy] = useState(false);
+  const [onboardingError, setOnboardingError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -72,6 +76,8 @@ export function PairingScreen() {
     setQrVisible(false);
     setCopied(false);
     setConfirmCancelId(null);
+    setOnboarding(null);
+    setOnboardingError(null);
     void loadTickets();
     return () => {
       setIssued(null);
@@ -124,6 +130,25 @@ export function PairingScreen() {
       void loadTickets();
     } catch (err) {
       setError(operatorErrorMessage(err, 'Could not cancel pairing ticket.'));
+    }
+  };
+
+  const checkOnboarding = async (targetId: string) => {
+    const trimmed = targetId.trim();
+    if (!isValidDeviceId(trimmed) || !client) {
+      setOnboardingError('Enter or choose a valid Device ID first.');
+      return;
+    }
+    setOnboardingBusy(true);
+    setOnboardingError(null);
+    try {
+      const snap = await client.deviceOnboarding(trimmed);
+      setOnboarding(snap);
+    } catch (err) {
+      setOnboarding(null);
+      setOnboardingError(operatorErrorMessage(err, 'Could not check device onboarding progress.'));
+    } finally {
+      setOnboardingBusy(false);
     }
   };
 
@@ -192,6 +217,13 @@ export function PairingScreen() {
             </Pressable>
             <Pressable
               style={styles.btn}
+              disabled={onboardingBusy}
+              onPress={() => void checkOnboarding(issued.ticket.device_id)}
+            >
+              <Text style={styles.btnText}>Check Onboarding</Text>
+            </Pressable>
+            <Pressable
+              style={styles.btn}
               onPress={() => {
                 setIssued(null);
                 setQrVisible(false);
@@ -203,6 +235,59 @@ export function PairingScreen() {
           {qrVisible ? <QrCodeMatrix value={issued.pairing_code} /> : null}
         </View>
       ) : null}
+
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.sectionTitle}>Onboarding &amp; Capability Discovery</Text>
+          <Pressable
+            style={[styles.refreshBtn, onboardingBusy && styles.btnDisabled]}
+            disabled={onboardingBusy}
+            onPress={() =>
+              void checkOnboarding(
+                issued?.ticket.device_id ||
+                  tickets[0]?.device_id ||
+                  deviceIdInput ||
+                  'mock-coco-01',
+              )
+            }
+          >
+            <Text style={styles.refreshBtnText}>{onboardingBusy ? 'Checking...' : 'Check Progress'}</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.mutedText}>
+          Read-only 5-step discovery snapshot (connection, protocol, capabilities, inventory, live
+          status). Does not grant physical hardware acceptance.
+        </Text>
+        {onboardingError ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{onboardingError}</Text>
+          </View>
+        ) : null}
+        {onboarding ? (
+          <View style={{ gap: 4 }}>
+            <Text style={styles.deviceId}>
+              {onboarding.device_id} · {onboarding.software_state} ({onboarding.source})
+            </Text>
+            {onboarding.steps.map((s) => (
+              <Text key={s.id} style={styles.mutedText}>
+                • {s.id}: {s.state} ({s.reason})
+              </Text>
+            ))}
+            {onboarding.discovery.inventory ? (
+              <Text style={styles.mutedText}>
+                Inventory: {onboarding.discovery.inventory.board_profile} (
+                {onboarding.discovery.inventory.chip_target}) · Flash{' '}
+                {onboarding.discovery.inventory.flash_detected_bytes !== null
+                  ? `${Math.round(onboarding.discovery.inventory.flash_detected_bytes / (1024 * 1024))} MiB`
+                  : 'N/A'}{' '}
+                · PSRAM{' '}
+                {Math.round(onboarding.discovery.inventory.psram_heap_total_bytes / (1024 * 1024))}{' '}
+                MiB
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
 
       <View style={styles.rowBetween}>
         <Text style={styles.sectionTitle}>Active Tickets ({tickets.length})</Text>

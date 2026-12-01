@@ -5,6 +5,7 @@ import {
   readApprovalDecision,
   readApprovals,
   readChatCancellation,
+  readDeviceOnboarding,
   readDeviceSpeakerStatus,
   readDisplayObservation,
   readOwnedApprovals,
@@ -50,6 +51,7 @@ import {
   type DeviceCredentialList,
   type DeviceInfo,
   type DeviceInteractionState,
+  type DeviceOnboardingSnapshot,
   type DeviceOtaReadinessSummary,
   type DevicePairingTicketList,
   type DevicePkiCertificateList,
@@ -497,6 +499,18 @@ export class HttpCoCoClient implements CoCoClient {
         },
         body: JSON.stringify({ level }),
       },
+    );
+  }
+
+  deviceOnboarding(deviceId: string, signal?: AbortSignal): Promise<DeviceOnboardingSnapshot> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    return this.authFetch<DeviceOnboardingSnapshot>(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/onboarding`,
+      { signal },
+      (res) => readDeviceOnboarding(res, deviceId),
     );
   }
 

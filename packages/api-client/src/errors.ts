@@ -65,6 +65,9 @@ export function operatorErrorMessage(error: unknown, fallback = 'Request failed.
     if (error.status === 404 && error.errorCode === 'OTA_RELEASE_NOT_FOUND') {
       return 'Requested OTA release is not registered in the catalog.';
     }
+    if (error.status === 404 && error.errorCode === 'DEVICE_NOT_REGISTERED') {
+      return 'No retained authenticated device connection yet; complete one-time pairing on the device first.';
+    }
     if (error.status === 400 && error.errorCode === 'CONTROL_CONTEXT_INVALID') {
       return 'Control context is invalid. Refresh device state before confirming a command.';
     }

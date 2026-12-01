@@ -66,6 +66,7 @@ import {
   type MobilePushRegistrationReceipt,
   type MobilePushStatus,
   type DeviceSpeakerStatus,
+  type DeviceOnboardingSnapshot,
   validateReplyWav,
 } from '@coco/protocol';
 import { ApiError } from './errors';
@@ -123,6 +124,18 @@ export class MockCoCoClient implements CoCoClient {
         online: true,
         firmware: '0.1.0-mock',
         protocol_version: '1',
+        build_profile: 'default',
+        firmware_commit: 'mock-host-0001',
+        build_dirty: false,
+        idf_version: 'mock-idf-v1',
+        hardware_inventory: {
+          revision: 1,
+          board_profile: 'coco_s3_mock',
+          chip_target: 'esp32s3',
+          flash_addressable_bytes: 8_388_608,
+          flash_detected_bytes: 16_777_216,
+          psram_heap_total_bytes: 8_388_608,
+        },
         capabilities: ['motion', 'face', 'beep', 'voice', 'speaker_volume_v1'],
         state: 'idle',
         display: {
@@ -587,6 +600,107 @@ export class MockCoCoClient implements CoCoClient {
     }
     this.speakerLevels.set(deviceId, level);
     return { sent: { action: 'audio.volume', args: { level } } };
+  }
+
+  async deviceOnboarding(deviceId: string): Promise<DeviceOnboardingSnapshot> {
+    if (!isValidDeviceId(deviceId)) {
+      throw new ApiError(400, 'Invalid device ID');
+    }
+    const target = this.deviceList.find((item) => item.device_id === deviceId);
+    if (!target) {
+      throw new ApiError(
+        404,
+        'No retained authenticated device connection; use the existing pairing flow.',
+        'DEVICE_NOT_REGISTERED',
+      );
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const online = target.online;
+    const caps = Array.from(new Set(target.capabilities)).sort();
+    const motion: string[] = caps.filter((c) => c === 'motion' || c === 'hil_actuation_v1');
+    const audio: string[] = caps.filter((c) =>
+      [
+        'beep',
+        'audio',
+        'audio_pcm16_inline',
+        'audio_pcm16_stream',
+        'audio_pcm16_live_stream',
+        'audio_pcm16_live_stream_v2',
+        'audio_capture_pcm16',
+        'speaker_volume_v1',
+      ].includes(c),
+    );
+    const display: string[] = caps.filter((c) => c === 'face');
+    const optional = caps.filter(
+      (c) => !motion.includes(c) && !audio.includes(c) && !display.includes(c),
+    );
+    const inv = target.hardware_inventory ?? null;
+    return {
+      schema_version: 1,
+      device_id: deviceId,
+      snapshot_at: now,
+      source: online ? 'SIMULATION' : 'STALE',
+      source_basis: 'DEVICE_DECLARATION',
+      software_state: !online
+        ? 'OFFLINE'
+        : inv && caps.length > 0
+          ? 'DISCOVERED'
+          : 'DISCOVERY_INCOMPLETE',
+      connection: {
+        online,
+        generation: online ? (target.connection_generation ?? 1) : null,
+        control_session_id: online ? (target.control_session_id ?? null) : null,
+        lease_status: online ? (target.lease_status ?? 'active') : 'offline',
+        protocol_compatibility: 'COMPATIBLE',
+      },
+      discovery: {
+        firmware: target.firmware ?? null,
+        protocol_version: target.protocol_version ?? '1',
+        build_profile: target.build_profile ?? 'default',
+        firmware_commit: target.firmware_commit ?? 'mock-host-0001',
+        build_dirty: target.build_dirty ?? false,
+        idf_version: target.idf_version ?? 'mock-idf-v1',
+        inventory: inv,
+        capabilities: { motion, audio, display, optional },
+        freshness: online ? 'CURRENT_CONNECTION' : 'STALE',
+      },
+      status: {
+        freshness: online ? 'CURRENT' : 'UNKNOWN',
+        received_at: online ? now : null,
+        age_s: online ? 0.5 : null,
+        max_age_s: 15,
+      },
+      steps: [
+        {
+          id: 'connection',
+          state: online ? 'SATISFIED' : 'WAITING',
+          reason: online ? 'AUTHENTICATED_CONNECTION' : 'DEVICE_OFFLINE',
+        },
+        {
+          id: 'protocol',
+          state: online ? 'SATISFIED' : 'WAITING',
+          reason: online ? 'COMPATIBLE' : 'DEVICE_OFFLINE',
+        },
+        {
+          id: 'capabilities',
+          state: online ? (caps.length > 0 ? 'SATISFIED' : 'UNSUPPORTED') : 'WAITING',
+          reason: online ? 'DECLARED_SOFTWARE_INTERFACES' : 'DEVICE_OFFLINE',
+        },
+        {
+          id: 'inventory',
+          state: online ? (inv ? 'SATISFIED' : 'UNSUPPORTED') : 'WAITING',
+          reason: online ? (inv ? 'REPORTED_INVENTORY' : 'INVENTORY_UNAVAILABLE') : 'DEVICE_OFFLINE',
+        },
+        {
+          id: 'status',
+          state: online ? 'SATISFIED' : 'WAITING',
+          reason: online ? 'CURRENT_STATUS_REPORT' : 'STATUS_UNKNOWN',
+        },
+      ],
+      acceptance_scope: 'NOT_EVALUATED_BY_DISCOVERY',
+      hardware_acceptance: 'HARDWARE_UNVERIFIED',
+      grants_control_authority: false,
+    };
   }
 
   async pairingTickets(): Promise<DevicePairingTicketList> {
