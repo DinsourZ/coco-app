@@ -51,6 +51,10 @@ class CoCoAppMessage {
 
 typedef CoCoMessageHandler = void Function(CoCoAppMessage message);
 typedef CoCoSocketConnector = WebSocketChannel Function(Uri uri);
+typedef CoCoApiFactory = CoCoApi Function({
+  required Uri baseUrl,
+  required String token,
+});
 
 /// CoCo transport for mobile, desktop and web.
 ///

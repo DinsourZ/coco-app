@@ -1,10 +1,12 @@
 # CoCo App Flutter scaffold
 
 - `pubspec.yaml`: Flutter 3.10+ (3.x) and Dart 3, with `http` and the cross-platform `web_socket_channel` transport.
-- `lib/main.dart` provides the Chat, Devices, Pairing, and Approvals tabs with `useMock: true` by default. The default app makes no network requests.
+- `lib/main.dart` provides the Chat, Devices, Pairing, Approvals, and Settings tabs with `useMock: true` by default. The default app makes no network requests.
 - `lib/devices_screen.dart`: Server-reported device state, guarded quick actions, and an independent Emergency STOP bar.
 - `lib/approvals_screen.dart` shows pending tool requests, their risk labels, and server results for approval decisions.
 - `lib/api.dart`: Runtime-configured HTTP and app WebSocket client.
+- `lib/settings_screen.dart`: Backend URL, console/approver/audit role and token,
+  mock mode, and confirmed deletion of local chat history.
 - `lib/history_store.dart`: A local, role- and backend-isolated chat transcript,
   capped at 200 messages in one JSON file under the application documents
   directory.
@@ -22,12 +24,28 @@ To try the chat in Chrome, run `flutter run -d chrome`.
 
 ## Runtime configuration
 
+Open Settings, enter the backend URL, select `console`, `approver`, or `audit`,
+and enter that role's token. Disable Mock mode and choose Apply settings to use
+the connection across the app. Applying Mock mode disconnects the configured
+client and prevents network requests. Tokens are masked, kept separately for
+each role in memory, and discarded when the app session ends. They are never
+saved, logged, or included in URLs; token input disables autofill and keyboard
+learning. Connection settings are not persisted. Live mode requires an HTTP(S)
+backend URL without user info, a query, or a fragment, and a nonempty role token.
+
+Clear history asks for confirmation before deleting all saved transcripts on
+this device, across every backend and role, and clearing the current chat.
+Pending replies cannot restore deleted history. Cancelling leaves history intact.
+
 Construct `CoCoApi(baseUrl: serverUri, token: sessionToken)` using a URI and
 token supplied by the running application. There is no default server, bundled
 key, environment-file credential, or persistent token storage. Do not put tokens
 in URLs, source code, logs, browser storage, preferences, or build-time defines.
 Close the client with `await api.close()` when the session ends. If you inject an
 `http.Client`, you remain responsible for closing that HTTP client.
+Clients created through Settings (including an optional `CoCoApp.apiFactory`)
+are closed when settings change or the app is disposed. An API passed directly
+to `CoCoApp.api` remains owned by its caller.
 
 To enable real HTTP chat, pass the client to
 `CoCoApp(useMock: false, api: api)` or

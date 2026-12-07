@@ -57,6 +57,10 @@ class ChatHistoryStore {
   static const int maxMessages = 200;
   static const String _fileName = 'coco_chat_history.json';
   static Future<void> _fileQueue = Future<void>.value();
+  static int _clearRevision = 0;
+
+  /// Changes synchronously when deletion starts, invalidating pending replies.
+  static int get clearRevision => _clearRevision;
 
   final String _identity;
   final Future<Directory> Function() _documentsDirectory;
@@ -120,6 +124,26 @@ class ChatHistoryStore {
   Future<File> _historyFile() async {
     final directory = await _documentsDirectory();
     return File('${directory.path}${Platform.pathSeparator}$_fileName');
+  }
+
+  /// Clears every backend and role in this store's documents directory.
+  Future<void> clearAll() => _clearDirectory(_documentsDirectory);
+
+  /// Also permits clearing saved history before a connection is configured.
+  static Future<void> clearDeviceHistory() =>
+      _clearDirectory(getApplicationDocumentsDirectory);
+
+  static Future<void> _clearDirectory(
+    Future<Directory> Function() documentsDirectory,
+  ) {
+    _clearRevision++;
+    return _serializeFileAccess(() async {
+      final directory = await documentsDirectory();
+      final file = File('${directory.path}${Platform.pathSeparator}$_fileName');
+      for (final candidate in [file, File('${file.path}.tmp')]) {
+        if (await candidate.exists()) await candidate.delete();
+      }
+    });
   }
 
   Future<Map<String, Object?>> _readDocument(File file) async {

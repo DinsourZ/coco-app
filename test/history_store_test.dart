@@ -101,6 +101,34 @@ void main() {
     expect(await documents.list().toList(), isEmpty);
   });
 
+  test('clearAll deletes every identity after already queued writes', () async {
+    final first = ChatHistoryStore(
+      backendUrl: Uri.https('one.example', ''),
+      role: 'console',
+      documentsDirectory: documents,
+    );
+    final second = ChatHistoryStore(
+      backendUrl: Uri.https('two.example', ''),
+      role: 'audit',
+      documentsDirectory: documents,
+    );
+    final revision = ChatHistoryStore.clearRevision;
+    final pendingWrite = first.addMessage(role: 'user', content: 'queued');
+    final otherWrite =
+        second.addMessage(role: 'user', content: 'other identity');
+    final clearing = first.clearAll();
+    expect(ChatHistoryStore.clearRevision, greaterThan(revision));
+    await Future.wait([pendingWrite, otherWrite, clearing]);
+
+    expect(await documents.list().toList(), isEmpty);
+    expect(await first.load(), isEmpty);
+    expect(await second.load(), isEmpty);
+    await first.clearAll();
+    expect(await documents.list().toList(), isEmpty);
+    await second.addMessage(role: 'user', content: 'new conversation');
+    expect((await second.load()).single.content, 'new conversation');
+  });
+
   test('round trips message roles, Unicode, newlines and UTC timestamps',
       () async {
     final backendUrl = Uri.https('history.example', '');
