@@ -9,6 +9,7 @@ import type {
   ModelPurposeKey,
   ModelRuntimeLimits,
 } from './modelCapabilities';
+import type { MicrophonePrivacy } from './voicePrivacyAndBridge';
 
 export type AccessRole = 'console' | 'approver' | 'audit';
 
@@ -817,9 +818,15 @@ export interface DeviceVoiceHealth {
   };
   active_turn?: DeviceVoiceTurn | null;
   last_turn?: DeviceVoiceTurn | null;
+  microphone_privacy?: MicrophonePrivacy | null;
   conversation?: {
     conversation_id?: string | null;
     turns?: DeviceVoiceTurn[];
+    shared_chat?: {
+      conversation_id: string;
+      pairs: number;
+      status: 'READY' | 'RECONFIRM_REQUIRED';
+    } | null;
   } | null;
 }
 
@@ -891,5 +898,15 @@ export interface OperationsReadinessReport {
     durable: boolean;
     all_hardware_verified: boolean;
     not_passed_count: number;
+  };
+  microphone_privacy_summary?: {
+    scope: 'DEVICE_REPORTED_SOFTWARE_GATE';
+    includes_simulation: true;
+    physical_power_verified: false;
+    capture_permitted_online: number;
+    muted_online: number;
+    pending_online: number;
+    unavailable_online: number;
+    unknown_online: number;
   };
 }

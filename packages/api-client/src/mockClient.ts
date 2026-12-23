@@ -1,5 +1,7 @@
 import {
   isValidDeviceId,
+  readControlContext,
+  validVoiceConversationId,
   type AiProfileCatalog,
   type Approval,
   type AuditStreamRecord,
@@ -21,16 +23,20 @@ import {
   type DevicePairingTicketList,
   type DevicePkiCertificateList,
   type DeviceVoiceHealth,
+  type GovernanceMemoryLog,
   type HealthInfo,
   type InteractionExecutionResult,
   type InteractionPresetId,
   type IssuedDeviceCredential,
   type LanguageSettings,
+  type MicrophoneControlReceipt,
+  type MicrophonePrivacy,
   type MotionAction,
   type MotionCommandResponse,
   type MobileVoiceAvailability,
   type OperationsReadinessReport,
   type OperatorIdentityInfo,
+  type OtaOperatorState,
   type OwnedApproval,
   type OwnedApprovals,
   type OwnedTaskHistory,
@@ -45,11 +51,13 @@ import {
   type TimelineSource,
   type UnifiedTimelineItem,
   type UnifiedTimelineResponse,
+  type VoiceConversationHandoff,
   type VoiceDraftSessionInfo,
   type VoiceDraftTranscription,
   type VoicePartialDraftChunk,
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
+  type VoiceTaskSnapshot,
   type WorkflowContinueRequest,
   type WorkflowFinalResult,
   type WorkflowLaunchRequest,
@@ -123,6 +131,15 @@ export class MockCoCoClient implements CoCoClient {
   private pushRegistrations: MobilePushRegistration[] = [];
   private pushSeq = 1;
   private speakerLevels = new Map<string, number>([['mock-coco-01', 60]]);
+  private micMutedByDevice = new Map<string, { muted: boolean; requestId: string; acceptedAt: number }>([
+    ['mock-coco-01', { muted: true, requestId: '1'.repeat(32), acceptedAt: Math.floor(Date.now() / 1000) - 30 }],
+  ]);
+  private voiceConvByDevice = new Map<
+    string,
+    { id: string; sharedChat?: { conversation_id: string; pairs: number; status: 'READY' | 'RECONFIRM_REQUIRED' } }
+  >([['mock-coco-01', { id: 'conv-0000000000000001' }]]);
+  private cancelledVoiceTasks = new Set<string>();
+  private handoffSeq = 2;
   private draftSessions = new Map<string, { bytes: number; chunks: number; lang: 'zh-CN' | 'en-US'; gen: number }>();
   private governanceEvents: SecurityGovernanceLog['events'] = [
     {
@@ -2011,6 +2028,74 @@ export class MockCoCoClient implements CoCoClient {
         all_hardware_verified: false,
         not_passed_count: 4,
       },
+      microphone_privacy_summary: {
+        scope: 'DEVICE_REPORTED_SOFTWARE_GATE',
+        includes_simulation: true,
+        physical_power_verified: false,
+        capture_permitted_online: Array.from(this.micMutedByDevice.values()).filter((m) => !m.muted)
+          .length,
+        muted_online: Array.from(this.micMutedByDevice.values()).filter((m) => m.muted).length,
+        pending_online: 0,
+        unavailable_online: 0,
+        unknown_online: 0,
+      },
+    };
+  }
+
+  private buildMockPrivacy(dev: DeviceInfo): MicrophonePrivacy {
+    const now = Math.floor(Date.now() / 1000);
+    const mic = this.micMutedByDevice.get(dev.device_id);
+    if (!dev.online || !dev.connection_generation) {
+      return {
+        schema_version: 1,
+        device_id: dev.device_id,
+        policy: 'EXPLICIT_CURRENT_CONNECTION',
+        generation: null,
+        source: 'OFFLINE',
+        report_freshness: 'UNKNOWN',
+        valid_for_ms: 0,
+        backend_capture_allowed: false,
+        reason: 'DEVICE_NOT_CURRENT',
+        device_muted: null,
+        device_confirmation: false,
+        capture_owned: null,
+        wake_permitted: false,
+        last_known_muted: mic ? mic.muted : null,
+        last_known_at: mic ? mic.acceptedAt : null,
+        automatic_unmute: false,
+        physical_microphone_power_verified: false,
+        request: null,
+      };
+    }
+    const muted = mic ? mic.muted : true;
+    const reqId = mic?.requestId ?? '1'.repeat(32);
+    const acceptedAt = mic?.acceptedAt ?? now - 10;
+    return {
+      schema_version: 1,
+      device_id: dev.device_id,
+      policy: 'EXPLICIT_CURRENT_CONNECTION',
+      generation: dev.connection_generation,
+      source: 'SIMULATION',
+      report_freshness: 'CURRENT',
+      valid_for_ms: 15_000,
+      backend_capture_allowed: !muted,
+      reason: !muted ? 'PERMISSION_CONFIRMED' : 'USER_REQUESTED_MUTE',
+      device_muted: muted,
+      device_confirmation: true,
+      capture_owned: !muted,
+      wake_permitted: false,
+      last_known_muted: muted,
+      last_known_at: acceptedAt,
+      automatic_unmute: false,
+      physical_microphone_power_verified: false,
+      request: {
+        request_id: reqId,
+        muted,
+        accepted_at: acceptedAt,
+        delivery: 'sent',
+        state: 'APPLIED',
+        generation: dev.connection_generation,
+      },
     };
   }
 
@@ -2018,6 +2103,8 @@ export class MockCoCoClient implements CoCoClient {
     const dev = this.deviceList.find((d) => d.device_id === deviceId);
     if (!dev) throw new ApiError(404, 'Unknown device');
     const now = Math.floor(Date.now() / 1000);
+    const privacy = this.buildMockPrivacy(dev);
+    const convState = this.voiceConvByDevice.get(deviceId) ?? { id: 'conv-0000000000000001' };
     return {
       device_id: deviceId,
       online: dev.online,
@@ -2025,8 +2112,8 @@ export class MockCoCoClient implements CoCoClient {
         state: dev.voice_state ?? 'SAFE_IDLE',
         pause_reason: dev.voice_pause_reason ?? 'NONE',
         autostart: true,
-        muted: false,
-        mic_owned: dev.online,
+        muted: privacy.device_muted ?? true,
+        mic_owned: privacy.capture_owned ?? false,
         utterances_started: 4,
         utterances_completed: 3,
         utterances_aborted: 1,
@@ -2066,8 +2153,10 @@ export class MockCoCoClient implements CoCoClient {
         vad_tuning: 'DEFAULT',
         duplex_mode: 'HALF_DUPLEX_GATED',
       },
+      microphone_privacy: privacy,
       conversation: {
-        conversation_id: `voice.${deviceId}`,
+        conversation_id: convState.id,
+        ...(convState.sharedChat ? { shared_chat: convState.sharedChat } : {}),
         turns: [
           {
             turn_id: 'vturn-mock-02',
@@ -2102,6 +2191,197 @@ export class MockCoCoClient implements CoCoClient {
     };
   }
 
+  async controlDeviceMicrophone(
+    deviceId: string,
+    muted: boolean,
+    context: ControlContext,
+  ): Promise<MicrophoneControlReceipt> {
+    const dev = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!dev || !dev.online) throw new ApiError(409, 'Device offline', 'VOICE_MICROPHONE_UNAVAILABLE');
+    const checked = readControlContext(context);
+    if (
+      !checked ||
+      checked.control_session_id !== dev.control_session_id ||
+      checked.connection_generation !== dev.connection_generation
+    ) {
+      throw new ApiError(409, 'Control context stale', 'CONTROL_CONTEXT_STALE');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const reqId = String(now).padStart(32, muted ? 'c' : 'd').slice(0, 32);
+    this.micMutedByDevice.set(deviceId, { muted, requestId: reqId, acceptedAt: now });
+    return {
+      schema_version: 1,
+      device_id: deviceId,
+      requested_muted: muted,
+      generation: checked.connection_generation,
+      request_id: reqId,
+      control_delivery: 'sent',
+      device_application_confirmed: false,
+      automatic_session_resume: false,
+      physical_microphone_disabled_confirmed: false,
+      privacy: this.buildMockPrivacy(dev),
+    };
+  }
+
+  async continueDeviceVoiceConversation(
+    deviceId: string,
+    sourceConversationId: string,
+    expectedConversationId: string | null,
+    context: ControlContext,
+    maxPairs = 2,
+  ): Promise<VoiceConversationHandoff> {
+    const dev = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!dev || !dev.online) throw new ApiError(409, 'Device offline', 'CONTROL_CONTEXT_STALE');
+    const checked = readControlContext(context);
+    if (
+      !checked ||
+      checked.control_session_id !== dev.control_session_id ||
+      checked.connection_generation !== dev.connection_generation
+    ) {
+      throw new ApiError(409, 'Control context stale', 'CONTROL_CONTEXT_STALE');
+    }
+    if (expectedConversationId !== null && !validVoiceConversationId(expectedConversationId)) {
+      throw new ApiError(400, 'Invalid expected conversation ID', 'VOICE_CONTINUE_INVALID');
+    }
+    const currentConv = this.voiceConvByDevice.get(deviceId)?.id ?? null;
+    if (expectedConversationId !== currentConv) {
+      throw new ApiError(409, 'Voice conversation changed', 'VOICE_CONVERSATION_CHANGED');
+    }
+    const transcript = this.transcripts.get(sourceConversationId);
+    if (!transcript) {
+      throw new ApiError(404, 'Saved conversation not found', 'CHAT_HISTORY_NOT_FOUND');
+    }
+    const pairCount = Math.min(maxPairs, Math.floor(transcript.messages.length / 2));
+    if (pairCount < 1) {
+      throw new ApiError(409, 'Complete saved text exchange required', 'VOICE_HISTORY_EMPTY');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const nextConvId = `conv-${String(this.handoffSeq++).padStart(16, '0')}`;
+    const shared = {
+      conversation_id: sourceConversationId,
+      pairs: pairCount,
+      status: 'READY' as const,
+    };
+    this.voiceConvByDevice.set(deviceId, { id: nextConvId, sharedChat: shared });
+    return {
+      device_id: deviceId,
+      reset: true,
+      conversation: {
+        device_id: deviceId,
+        conversation_id: nextConvId,
+        created_at: now,
+        updated_at: now,
+        turns: pairCount * 2,
+        utterances: 0,
+        language: null,
+        shared_chat: shared,
+      },
+      cancelled_turn: false,
+      discarded_captures: 0,
+      audio_cancel_requested: 0,
+      device_notice: 'sent',
+      continued_from: sourceConversationId,
+      imported_pairs: pairCount,
+    };
+  }
+
+  async voiceTask(taskId: string): Promise<VoiceTaskSnapshot> {
+    const cancelled = this.cancelledVoiceTasks.has(taskId);
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      schema_version: 1,
+      task_id: taskId,
+      request_status: cancelled ? 'uncertain' : 'succeeded',
+      interaction_state: cancelled ? 'UNCERTAIN_OUTCOME' : 'COMPLETED',
+      updated_at: now - 5,
+      new_summary_allowed: true,
+      automatic_execution: false,
+      automatic_audio_replay: false,
+      approvals: [],
+      task: {
+        task_id: taskId,
+        status: cancelled ? 'uncertain' : 'succeeded',
+        error_category: cancelled ? 'USER_CANCELLED' : null,
+        voice: {
+          schema_version: 1,
+          device_id: 'mock-coco-01',
+          generation: 4,
+          capture_id: 'cap-mock-02',
+          interaction_id: '2'.repeat(32),
+          voice_trace_id: 'vtrace-mock-02',
+          conversation_id: this.voiceConvByDevice.get('mock-coco-01')?.id ?? 'conv-0000000000000001',
+          phase: cancelled ? 'cancelled' : 'playback',
+          provider: 'matcha-local',
+          audio_sent: true,
+          playback_observed: !cancelled,
+          model_started: true,
+          truncated: false,
+          audio_ids: ['aud-mock-01'],
+          tts_ids: ['tts-mock-01'],
+          approval_ids: [],
+          tool_call_ids: [],
+          model_request_ids: ['mreq-mock-01'],
+          phases: [
+            { sequence: 1, phase: 'asr', elapsed_ms: 48 },
+            { sequence: 2, phase: 'llm', elapsed_ms: 190 },
+            { sequence: 3, phase: 'tts', elapsed_ms: 82 },
+            { sequence: 4, phase: cancelled ? 'cancelled' : 'playback', elapsed_ms: 340 },
+          ],
+          metrics: {
+            asr_ms: 48,
+            llm_ms: 190,
+            tts_ms: 82,
+            total_ms: 340,
+            ...(cancelled ? { cancel_ms: 12 } : {}),
+          },
+        },
+      },
+    };
+  }
+
+  async cancelVoiceTask(taskId: string): Promise<VoiceTaskSnapshot> {
+    this.cancelledVoiceTasks.add(taskId);
+    return this.voiceTask(taskId);
+  }
+
+  async deviceOtaOperator(deviceId: string): Promise<OtaOperatorState> {
+    const dev = this.deviceList.find((d) => d.device_id === deviceId);
+    if (!dev) throw new ApiError(404, 'Unknown device');
+    return {
+      enabled: false,
+      real_device_writes_enabled: false,
+      automatic_replay: false,
+      latest: null,
+      device: dev.online
+        ? {
+            source: 'CURRENT_DEVICE_REPORT',
+            generation: dev.connection_generation ?? 1,
+            age_ms: 320,
+            physical_verified: false,
+            observation: {
+              boot_status: 'MANAGED_RECEIVE_READY',
+              operation_id: null,
+              context: null,
+              receive: {
+                state: 'NOT_RUN',
+                phase: 'UNKNOWN',
+                result: 'UNKNOWN',
+                transaction_id: 'UNKNOWN',
+                activation_window_ms: null,
+                download: null,
+              },
+            },
+          }
+        : {
+            source: 'UNAVAILABLE',
+            generation: 0,
+            age_ms: null,
+            physical_verified: false,
+            observation: null,
+          },
+    };
+  }
+
   async securityGovernanceLog(limit = 100): Promise<SecurityGovernanceLog> {
     const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
     return {
@@ -2110,6 +2390,27 @@ export class MockCoCoClient implements CoCoClient {
       chain_valid: true,
       retained_count: this.governanceEvents.length,
       events: this.governanceEvents.slice(-bounded).map((e) => ({ ...e })),
+    };
+  }
+
+  async securityGovernanceMemory(limit = 100): Promise<GovernanceMemoryLog> {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const slice = this.governanceEvents.slice(-bounded);
+    return {
+      schema_version: 1,
+      scope: 'PROCESS_LIFETIME',
+      history_complete: false,
+      persistence: 'bounded_memory',
+      chain_valid: true,
+      retained_count: slice.length,
+      evicted_count: 0,
+      durable_write_unconfirmed_count: 0,
+      retained_unconfirmed_count: 0,
+      counter_saturated: false,
+      observations: slice.map((e) => ({
+        persistence_state: 'UNCONFIGURED' as const,
+        event: { ...e },
+      })),
     };
   }
 

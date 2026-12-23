@@ -21,12 +21,14 @@ import type {
   DevicePkiCertificateList,
   DeviceSpeakerStatus,
   DeviceVoiceHealth,
+  GovernanceMemoryLog,
   HealthInfo,
   InteractionEvent,
   InteractionExecutionResult,
   InteractionPresetId,
   IssuedDeviceCredential,
   LanguageSettings,
+  MicrophoneControlReceipt,
   MobilePushDigest,
   MobilePushRegistrationInput,
   MobilePushRegistrationReceipt,
@@ -36,6 +38,7 @@ import type {
   MobileVoiceAvailability,
   OperationsReadinessReport,
   OperatorIdentityInfo,
+  OtaOperatorState,
   OwnedApproval,
   OwnedApprovals,
   OwnedTaskHistory,
@@ -52,11 +55,13 @@ import type {
   TaskTrace,
   TimelineSource,
   UnifiedTimelineResponse,
+  VoiceConversationHandoff,
   VoiceDraftSessionInfo,
   VoiceDraftTranscription,
   VoicePartialDraftChunk,
   VoiceRuntimeStatus,
   VoiceSpeechWavResult,
+  VoiceTaskSnapshot,
   WorkflowContinueRequest,
   WorkflowFinalResult,
   WorkflowLaunchRequest,
@@ -294,7 +299,25 @@ export interface CoCoClient {
   operationsBackupCoverage(signal?: AbortSignal): Promise<StoreCoverageSummary>;
   operationsReadinessReport(signal?: AbortSignal): Promise<OperationsReadinessReport>;
   deviceVoiceHealth(deviceId: string, signal?: AbortSignal): Promise<DeviceVoiceHealth>;
+  controlDeviceMicrophone(
+    deviceId: string,
+    muted: boolean,
+    context: ControlContext,
+    signal?: AbortSignal,
+  ): Promise<MicrophoneControlReceipt>;
+  continueDeviceVoiceConversation(
+    deviceId: string,
+    sourceConversationId: string,
+    expectedConversationId: string | null,
+    context: ControlContext,
+    maxPairs?: number,
+    signal?: AbortSignal,
+  ): Promise<VoiceConversationHandoff>;
+  voiceTask(taskId: string, signal?: AbortSignal): Promise<VoiceTaskSnapshot>;
+  cancelVoiceTask(taskId: string, signal?: AbortSignal): Promise<VoiceTaskSnapshot>;
+  deviceOtaOperator(deviceId: string, signal?: AbortSignal): Promise<OtaOperatorState>;
   securityGovernanceLog(limit?: number, signal?: AbortSignal): Promise<SecurityGovernanceLog>;
+  securityGovernanceMemory(limit?: number, signal?: AbortSignal): Promise<GovernanceMemoryLog>;
   toolAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
   approvalAudit(signal?: AbortSignal): Promise<AuditStreamRecord[]>;
 

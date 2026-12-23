@@ -5,11 +5,19 @@ import {
   readApprovalDecision,
   readApprovals,
   readChatCancellation,
+  readControlContext,
   readDeviceOnboarding,
   readDeviceSpeakerStatus,
   readDisplayObservation,
+  readGovernanceMemoryLog,
+  readMicrophoneControl,
+  readMicrophonePrivacy,
+  readOtaOperatorState,
   readOwnedApprovals,
   readExactJson,
+  readVoiceConversationHandoff,
+  readVoiceTask,
+  validVoiceConversationId,
   readWorkflowSnapshot,
   readWorkflowLaunch,
   readWorkflowCancellation,
@@ -64,7 +72,9 @@ import {
   type DevicePkiCertificateList,
   type DeviceSpeakerStatus,
   type DeviceVoiceHealth,
+  type GovernanceMemoryLog,
   type HealthInfo,
+  type MicrophoneControlReceipt,
   type MobilePushDigest,
   type MobilePushRegistrationInput,
   type MobilePushRegistrationReceipt,
@@ -78,6 +88,7 @@ import {
   type MotionCommandResponse,
   type OperationsReadinessReport,
   type OperatorIdentityInfo,
+  type OtaOperatorState,
   type OwnedApproval,
   type OwnedApprovals,
   type PersonalityPreferences,
@@ -94,11 +105,13 @@ import {
   type TaskTrace,
   type TimelineSource,
   type UnifiedTimelineResponse,
+  type VoiceConversationHandoff,
   type VoiceDraftSessionInfo,
   type VoiceDraftTranscription,
   type VoicePartialDraftChunk,
   type VoiceRuntimeStatus,
   type VoiceSpeechWavResult,
+  type VoiceTaskSnapshot,
   type WorkflowContinueRequest,
   type WorkflowFinalResult,
   type WorkflowLaunchRequest,
@@ -1479,6 +1492,22 @@ export class HttpCoCoClient implements CoCoClient {
         : lastTurn
           ? [lastTurn]
           : undefined;
+      const micPrivacy =
+        raw.microphone_privacy !== undefined && raw.microphone_privacy !== null
+          ? readMicrophonePrivacy(raw.microphone_privacy, deviceId)
+          : null;
+      const sharedChatRaw = isRecord(convRaw?.shared_chat) ? convRaw.shared_chat : null;
+      const sharedChat =
+        sharedChatRaw &&
+        typeof sharedChatRaw.conversation_id === 'string' &&
+        typeof sharedChatRaw.pairs === 'number' &&
+        (sharedChatRaw.status === 'READY' || sharedChatRaw.status === 'RECONFIRM_REQUIRED')
+          ? {
+              conversation_id: sharedChatRaw.conversation_id,
+              pairs: sharedChatRaw.pairs,
+              status: sharedChatRaw.status as 'READY' | 'RECONFIRM_REQUIRED',
+            }
+          : null;
       return {
         device_id: deviceId,
         online: raw.online,
@@ -1520,15 +1549,171 @@ export class HttpCoCoClient implements CoCoClient {
         },
         active_turn: activeTurn,
         last_turn: lastTurn,
+        microphone_privacy: micPrivacy,
         conversation: convRaw || lastTurn
           ? {
               conversation_id:
                 typeof convRaw?.conversation_id === 'string' ? convRaw.conversation_id : null,
               turns,
+              ...(sharedChat ? { shared_chat: sharedChat } : {}),
             }
           : null,
       };
     });
+  }
+
+  controlDeviceMicrophone(
+    deviceId: string,
+    muted: boolean,
+    context: ControlContext,
+    signal?: AbortSignal,
+  ): Promise<MicrophoneControlReceipt> {
+    if (!isValidDeviceId(deviceId) || !readControlContext(context) || typeof muted !== 'boolean') {
+      return Promise.reject(new ApiError(400, 'Invalid microphone intent'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/voice/microphone`,
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...controlContextHeaders(context),
+        },
+        body: JSON.stringify({ muted }),
+      },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<MicrophoneControlReceipt>(response);
+        }
+        const value = await readExactJson(response, 4096);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Microphone control scope changed');
+        }
+        return readMicrophoneControl(value, deviceId, muted, context.connection_generation);
+      },
+    );
+  }
+
+  continueDeviceVoiceConversation(
+    deviceId: string,
+    sourceConversationId: string,
+    expectedConversationId: string | null,
+    context: ControlContext,
+    maxPairs = 2,
+    signal?: AbortSignal,
+  ): Promise<VoiceConversationHandoff> {
+    if (
+      !isValidDeviceId(deviceId) ||
+      !readControlContext(context) ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(sourceConversationId) ||
+      (expectedConversationId !== null && !validVoiceConversationId(expectedConversationId)) ||
+      !Number.isInteger(maxPairs) ||
+      maxPairs < 1 ||
+      maxPairs > 4
+    ) {
+      return Promise.reject(new ApiError(400, 'Invalid voice conversation handoff'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/devices/${pathPart(deviceId)}/voice/conversation/continue`,
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...controlContextHeaders(context),
+        },
+        body: JSON.stringify({
+          source_conversation_id: sourceConversationId,
+          expected_conversation_id: expectedConversationId,
+          max_pairs: maxPairs,
+          allow_configured_voice_models: true,
+        }),
+      },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<VoiceConversationHandoff>(response);
+        }
+        const value = await readExactJson(response, 4096);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Voice conversation handoff scope changed');
+        }
+        return readVoiceConversationHandoff(value, deviceId, expectedConversationId, {
+          id: sourceConversationId,
+          maxPairs,
+        });
+      },
+    );
+  }
+
+  voiceTask(taskId: string, signal?: AbortSignal): Promise<VoiceTaskSnapshot> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid voice task identity'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/operations/voice-tasks/${pathPart(taskId)}`,
+      { signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<VoiceTaskSnapshot>(response);
+        }
+        const value = await readExactJson(response, 65_536);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Voice task scope changed');
+        }
+        return readVoiceTask(value, taskId);
+      },
+    );
+  }
+
+  cancelVoiceTask(taskId: string, signal?: AbortSignal): Promise<VoiceTaskSnapshot> {
+    if (!validWorkflowTaskId(taskId)) {
+      return Promise.reject(new Error('Invalid voice task identity'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/operations/voice-tasks/${pathPart(taskId)}/cancel`,
+      { method: 'POST', signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<VoiceTaskSnapshot>(response);
+        }
+        const value = await readExactJson(response, 65_536);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('Voice task scope changed');
+        }
+        return readVoiceTask(value, taskId);
+      },
+    );
+  }
+
+  deviceOtaOperator(deviceId: string, signal?: AbortSignal): Promise<OtaOperatorState> {
+    if (!isValidDeviceId(deviceId)) {
+      return Promise.reject(new Error('Invalid device identity'));
+    }
+    const revision = this.auth.getRevision('console');
+    return this.authFetch(
+      'console',
+      `/api/ota/devices/${pathPart(deviceId)}/operator`,
+      { signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<OtaOperatorState>(response);
+        }
+        const value = await readExactJson(response, 32_768);
+        if (signal?.aborted || revision !== this.auth.getRevision('console')) {
+          throw new Error('OTA operator scope changed');
+        }
+        return readOtaOperatorState(value, deviceId);
+      },
+    );
   }
 
   securityGovernanceLog(
@@ -1540,6 +1725,29 @@ export class HttpCoCoClient implements CoCoClient {
       'audit',
       `/api/tools/security-log?limit=${bounded}`,
       { signal },
+    );
+  }
+
+  securityGovernanceMemory(
+    limit = 100,
+    signal?: AbortSignal,
+  ): Promise<GovernanceMemoryLog> {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    const revision = this.auth.getRevision('audit');
+    return this.authFetch(
+      'audit',
+      `/api/tools/security-log/memory?limit=${bounded}`,
+      { signal },
+      async (response) => {
+        if (!response.ok) {
+          return parseJsonOrThrow<GovernanceMemoryLog>(response);
+        }
+        const value = await readExactJson(response, 65_536);
+        if (signal?.aborted || revision !== this.auth.getRevision('audit')) {
+          throw new Error('Governance memory scope changed');
+        }
+        return readGovernanceMemoryLog(value);
+      },
     );
   }
 
